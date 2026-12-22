@@ -1,0 +1,3 @@
+-keep class com.openjoc.decoder.OpenJocNative { *; }
+-keep class com.openjoc.decoder.media3.** { *; }
+-keep class androidx.media3.exoplayer.audio.OpenJocAudioOutputProviderFactory { *; }

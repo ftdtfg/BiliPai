@@ -111,6 +111,9 @@ include(":design-tokens")
 include(":material-icons")
 include(":brand-motion")
 include(":dolby-ffmpeg-decoder")
+// [OpenJOC-Hook-Start]
+include(":dolby-openjoc-decoder")
+// [OpenJOC-Hook-End]
 include(":danmaku-engine")
 include(":miuix-navigation")
 include(":ci-lint")

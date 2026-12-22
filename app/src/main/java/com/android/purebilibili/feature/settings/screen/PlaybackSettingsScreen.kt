@@ -475,6 +475,29 @@ SettingsSingleChoicePreference(
                         )
 }
 
+                        // [OpenJOC-Hook-Start]
+                        AppPreferenceDivider()
+                        run {
+                            com.openjoc.decoder.media3.OpenJocPreferences.init(context)
+                            val openJocEnabled by com.openjoc.decoder.media3.OpenJocPreferences.enabledFlow
+                                .collectAsStateWithLifecycle()
+                            AppSwitchPreference(
+                                icon = rememberSettingsSemanticIcon(SettingsIconRole.AUDIO_QUALITY),
+                                title = "OpenJOC 7.1.2 杜比引擎",
+                                subtitle = if (openJocEnabled) {
+                                    "已开启：优先使用 OpenJOC 10 声道浮点解码并点亮空间音频（重进播放页生效）"
+                                } else {
+                                    "已关闭：使用 BiliPai 原生播放与解码链路"
+                                },
+                                checked = openJocEnabled,
+                                onCheckedChange = { enabled ->
+                                    com.openjoc.decoder.media3.OpenJocPreferences.setEnabled(context, enabled)
+                                },
+                                iconTint = AppContentColors.secondaryText(),
+                            )
+                        }
+                        // [OpenJOC-Hook-End]
+
                         if (isDataSaverActive && mobileQuality > effectiveQuality) {
                             Row(
                                 modifier = Modifier

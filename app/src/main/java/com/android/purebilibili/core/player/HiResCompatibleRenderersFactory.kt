@@ -39,10 +39,24 @@ internal open class HiResCompatibleRenderersFactory(
         context: Context,
         enableFloatOutput: Boolean,
         enableAudioOutputPlaybackParams: Boolean,
-    ): DefaultAudioSink.Builder = DefaultAudioSink.Builder(context)
-        .setEnableFloatOutput(enableFloatOutput)
-        .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
-        .setAudioOutputProvider(RoutedAudioOutputProvider(context, ::onAudioRouteChanged))
+    ): DefaultAudioSink.Builder {
+        // [OpenJOC-Hook-Start]
+        if (com.openjoc.decoder.media3.OpenJocPreferences.isEnabled(context)) {
+            val openJocProvider = androidx.media3.exoplayer.audio.OpenJocAudioOutputProviderFactory.create(
+                context,
+                com.android.purebilibili.core.player.audio.DevicePolicyOffloadSupportProvider(context),
+            )
+            return DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(true)
+                .setEnableAudioOutputPlaybackParameters(true)
+                .setAudioOutputProvider(RoutedAudioOutputProvider(openJocProvider, ::onAudioRouteChanged))
+        }
+        // [OpenJOC-Hook-End]
+        return DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
+            .setAudioOutputProvider(RoutedAudioOutputProvider(context, ::onAudioRouteChanged))
+    }
 
     private fun onAudioRouteChanged(owner: Any, route: AudioOutputDeviceInfo?) {
         if (route != null || routedAudioOwner === owner) {
@@ -152,6 +166,18 @@ internal open class HiResCompatibleRenderersFactory(
             firstAudioRendererIndex = firstAudioRendererIndex,
             out = out,
         )
+        // [OpenJOC-Hook-Start]
+        if (com.openjoc.decoder.media3.OpenJocPreferences.isEnabled(context)) {
+            out.add(
+                firstAudioRendererIndex,
+                com.openjoc.decoder.media3.OpenJocAudioRenderer(
+                    eventHandler = eventHandler,
+                    eventListener = eventListener,
+                    audioSink = monoAudioSink,
+                ),
+            )
+        }
+        // [OpenJOC-Hook-End]
     }
 
     internal companion object {

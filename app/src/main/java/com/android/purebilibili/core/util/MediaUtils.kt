@@ -75,6 +75,16 @@ object MediaUtils {
 
     /** 检查平台或应用内置 FFmpeg 是否能够解码 E-AC-3/JOC 音轨。 */
     fun isDolbyAtmosAudioSupported(): Boolean {
+        // [OpenJOC-Hook-Start]
+        com.android.purebilibili.core.network.NetworkModule.appContext?.let {
+            com.openjoc.decoder.media3.OpenJocPreferences.init(it)
+        }
+        if (com.openjoc.decoder.media3.OpenJocPreferences.isEnabledCached() &&
+            com.openjoc.decoder.media3.OpenJocPreferences.isNativeLibraryAvailable()
+        ) {
+            return true
+        }
+        // [OpenJOC-Hook-End]
         return isPlatformDolbyAudioDecoderSupported() || isDolbySoftwareAudioDecoderSupported()
     }
 
@@ -96,6 +106,16 @@ object MediaUtils {
 
     /** 只有平台不支持而 FFmpeg 可用时，实际播放才属于兼容软解。 */
     fun isDolbySoftwareAudioDecoderRequired(): Boolean {
+        // [OpenJOC-Hook-Start]
+        com.android.purebilibili.core.network.NetworkModule.appContext?.let {
+            com.openjoc.decoder.media3.OpenJocPreferences.init(it)
+        }
+        if (com.openjoc.decoder.media3.OpenJocPreferences.isEnabledCached() &&
+            com.openjoc.decoder.media3.OpenJocPreferences.isNativeLibraryAvailable()
+        ) {
+            return false
+        }
+        // [OpenJOC-Hook-End]
         return !isPlatformDolbyAudioDecoderSupported() && isDolbySoftwareAudioDecoderSupported()
     }
 

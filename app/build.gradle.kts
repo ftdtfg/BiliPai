@@ -579,6 +579,9 @@ dependencies {
     implementation("androidx.media3:media3-transformer:$media3Version")
     implementation("androidx.media3:media3-effect:$media3Version")
     implementation(project(":dolby-ffmpeg-decoder"))
+    // [OpenJOC-Hook-Start]
+    implementation(project(":dolby-openjoc-decoder"))
+    // [OpenJOC-Hook-End]
 
     // --- 5. Danmaku (弹幕引擎) ---
     // 内部维护的 ByteDance DanmakuRenderEngine 分支；上游已归档。
