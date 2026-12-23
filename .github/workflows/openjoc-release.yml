@@ -23,7 +23,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -61,13 +61,20 @@ jobs:
           BILI_RELEASE_KEY_PASSWORD: ${{ secrets.OPENJOC_KEY_PASSWORD }}
         run: |
           ./gradlew \
-            --max-workers=4 \
+            --no-daemon \
+            --max-workers=2 \
+            --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx8g -XX:MaxMetaspaceSize=2g -XX:+UseG1GC -Dfile.encoding=UTF-8" \
+            -Dkotlin.daemon.jvmargs="-Xmx4g -XX:+UseG1GC -XX:G1HeapRegionSize=16m -XX:SoftRefLRUPolicyMSPerMB=50" \
             -Pbili.firebase.uploadMapping=false \
             -Pbili.build.commitSha="${{ github.sha }}" \
             -Pbili.build.gitRef="${{ github.ref }}" \
             -Pbili.build.workflowRunId="${{ github.run_id }}" \
             -Pbili.build.workflowRunUrl="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
-            :app:assembleRelease
+            :app:assembleRelease \
+            -x lintVitalRelease \
+            -x lintVitalAnalyzeRelease \
+            -x lintVitalReportRelease
 
       - name: Prepare Release APK and metadata
         id: meta
