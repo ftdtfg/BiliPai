@@ -13,6 +13,9 @@
 // BiliPai-only knobs: nullable backdrop, shellHeight / indicatorHeight parameters.
 package com.android.purebilibili.feature.home.components
 
+import com.android.purebilibili.core.ui.liquidglass.primitives.setGlassRoundRect
+import com.android.purebilibili.core.ui.liquidglass.primitives.GlassCapsuleShape
+import com.android.purebilibili.core.ui.liquidglass.primitives.withGlassCorners
 import com.android.purebilibili.core.ui.liquidglass.primitives.drawGlassFrontRim
 
 import com.android.purebilibili.core.ui.animation.rememberLiquidIndicatorWobble
@@ -75,9 +78,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -130,7 +131,7 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.blur
 import top.yukonga.miuix.kmp.blur.drawBackdrop
-import top.yukonga.miuix.kmp.material.drawEdgeStroke
+import com.android.purebilibili.core.ui.liquidglass.optical.drawGlassEdgeStroke
 import com.android.purebilibili.core.ui.blur.rememberChromeBackdropSource
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.material3.LocalContentColor as M3LocalContentColor
@@ -711,7 +712,7 @@ fun FloatingBottomBar(
     val horizontalPadding = contentHorizontalPadding.coerceAtLeast(0.dp)
     val verticalPadding = contentVerticalPadding.coerceIn(0.dp, shellHeight.coerceAtLeast(0.dp) / 2)
     val horizontalPaddingLatest = rememberUpdatedState(horizontalPadding)
-    val pillShape = remember { resolveSharedBottomBarCapsuleShape() }
+    val pillShape = if (isLiquidGlassMode) GlassCapsuleShape else resolveSharedBottomBarCapsuleShape()
     val isBlurMode = mode == FloatingBottomBarMode.Blur
     val adaptiveReadabilityEnabled = isLiquidGlassMode &&
         liquidGlassTuning.readabilityMode == LiquidGlassReadabilityMode.ADAPTIVE
@@ -733,10 +734,6 @@ fun FloatingBottomBar(
             colors.containerColor
         }
 
-    val tabsBackdropSource = if (isLiquidGlassMode && materialBackdrop != null) {
-        rememberChromeBackdropSource(drawContentToScreen = false)
-    } else null
-    val tabsBackdrop = tabsBackdropSource?.backdrop
     val density = LocalDensity.current
     val shellLensDp = resolveCompactDockLensDp(shellHeight.value)
     val pressBloomDp = resolveCompactDockPressBloomDp(shellHeight.value) * DOCK_SHELL_ELASTIC_GAIN
@@ -792,7 +789,7 @@ fun FloatingBottomBar(
     ).dp
     // Navigation capsules share the shell's rounded contour, inset by the current
     // resting margin. Derive the radius again as the dock changes size.
-    val indicatorShape = if (geometryMode != FloatingBottomBarGeometryMode.Segmented) {
+    val indicatorBaseShape = if (geometryMode != FloatingBottomBarGeometryMode.Segmented) {
         RoundedCornerShape(
             resolveFloatingDockIndicatorCornerRadiusDp(
                 shellThicknessDp = shellHeight.value,
@@ -802,6 +799,9 @@ fun FloatingBottomBar(
         )
     } else {
         pillShape
+    }
+    val indicatorShape = remember(indicatorBaseShape, isLiquidGlassMode) {
+        if (isLiquidGlassMode) indicatorBaseShape.withGlassCorners() else indicatorBaseShape
     }
     // Match the home top dock: capture unscaled labels at indicator height.
     // The consuming glass layer owns the capsule and label deformation together.
@@ -908,6 +908,7 @@ fun FloatingBottomBar(
             remember(animationScope, holder, isLiquidGlassMode) {
                 InteractiveHighlight(
                     animationScope = animationScope,
+                    continuousCorners = isLiquidGlassMode,
                     // Glass touch light follows pointer lifetime independently of selection bloom.
                     pressProgressProvider = if (isLiquidGlassMode) null else {
                         { holder.instance?.pressProgress ?: 0f }
@@ -1547,6 +1548,15 @@ fun FloatingBottomBar(
             derivedStateOf { latestOpticalProgress.value() > 0.001f }
         }.value
     } else false
+    // 静止态指示器无折射、无高光且无内阴影，按需录制隐藏采样层，避免常规滚动期间每帧多录一层离屏纹理。
+    val tabsBackdropSource = if (isLiquidGlassMode && materialBackdrop != null) {
+        rememberChromeBackdropSource(
+            drawContentToScreen = false,
+            recordingEnabled = com.android.purebilibili.core.ui.blur.LocalChromeBackdropRecordingAllowed.current &&
+                indicatorOpticalActive,
+        )
+    } else null
+    val tabsBackdrop = tabsBackdropSource?.backdrop
     // 稳住 staticCompositionLocalOf 的函数引用，避免状态切换触发整棵标签子树强制重组。
     val latestSelectionTapFeedback = rememberUpdatedState(selectionTapFeedback)
     val stableSelectionTapFeedback: (Int) -> Unit = remember {
@@ -1687,7 +1697,7 @@ fun FloatingBottomBar(
             )
         }
 
-        if (isLiquidGlassMode && materialBackdrop != null) {
+        if (isLiquidGlassMode && materialBackdrop != null && indicatorOpticalActive) {
             FloatingBottomBarGlassCaptureLayer(
                 colors = colors,
                 visualIndicatorPositionProvider = stableVisualIndicatorPosition,
@@ -1754,6 +1764,7 @@ fun FloatingBottomBar(
                 colors = colors,
                 liquidGlassTuning = liquidGlassTuning,
                 indicatorIdleSurfaceColorOverride = indicatorIdleSurfaceColorOverride,
+                indicatorOpticalActive = indicatorOpticalActive,
                 combinedBackdrop = combinedBackdrop,
                 tabsBackdropReady = tabsBackdropSource?.isReady == true,
                 dampedDragAnimation = dampedDragAnimation,
@@ -1903,7 +1914,7 @@ private fun BoxScope.FloatingBottomBarShellLayer(
                         },
                     ).drawGlassFrontRim {
                         if (!hasParentGlass) baseHighlight?.value?.let {
-                            drawEdgeStroke(pillShape, it, 0.75f)
+                            drawGlassEdgeStroke(pillShape, it, 0.75f)
                         }
                     }
                 }
@@ -1937,10 +1948,10 @@ private fun BoxScope.FloatingBottomBarShellLayer(
                         .background(fallbackSurface, pillShape)
                         .then(
                             if (isLiquidGlassMode && !hasParentGlass) {
-                                Modifier.drawWithContent {
+                                Modifier.clip(pillShape).drawWithContent {
                                     drawContent()
                                     baseHighlight?.value?.let { stroke ->
-                                        drawEdgeStroke(pillShape, stroke, 0.75f)
+                                        drawGlassEdgeStroke(pillShape, stroke, 0.75f)
                                     }
                                 }
                             } else {
@@ -2181,6 +2192,7 @@ private fun BoxScope.FloatingBottomBarIndicatorAndHitLayer(
     colors: FloatingBottomBarColors,
     liquidGlassTuning: LiquidGlassTuning,
     indicatorIdleSurfaceColorOverride: Color?,
+    indicatorOpticalActive: Boolean,
     combinedBackdrop: Backdrop?,
     tabsBackdropReady: Boolean,
     dampedDragAnimation: DampedDragAnimation,
@@ -2269,8 +2281,8 @@ private fun BoxScope.FloatingBottomBarIndicatorAndHitLayer(
         indicatorWidthModifier
     }
 
-    // Keep the capsule and its direct label together until the optical copy has pixels.
-    if (isLiquidGlassMode && combinedBackdrop != null && tabsBackdropReady) {
+    // Keep the capsule and its direct label together until the optical copy is active and has pixels.
+    if (isLiquidGlassMode && indicatorOpticalActive && combinedBackdrop != null && tabsBackdropReady) {
         Box(
             Modifier
                 .padding(horizontal = horizontalPadding)
@@ -2364,7 +2376,7 @@ private fun BoxScope.FloatingBottomBarIndicatorAndHitLayer(
                 .clip(indicatorShape)
                 .background(
                     indicatorIdleSurfaceColorOverride ?: if (isLiquidGlassMode) {
-                        colors.contentColor.copy(alpha = 0.1f)
+                        if (isInDark) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.1f)
                     } else colors.indicatorColor.copy(alpha = 0.14f),
                     indicatorShape,
                 )
@@ -2586,15 +2598,9 @@ private fun Modifier.clipFloatingDockScrollableLabelRow(
                     val visibleWidth = bounds.rightPx - bounds.leftPx
                     val visibleHeight = bounds.bottomPx - bounds.topPx
                     if (visibleWidth > 0f && visibleHeight > 0f) {
-                        path.rewind()
-                        path.addRoundRect(
-                            RoundRect(
-                                left = bounds.leftPx,
-                                top = bounds.topPx,
-                                right = bounds.rightPx,
-                                bottom = bounds.bottomPx,
-                                cornerRadius = CornerRadius(bounds.cornerRadiusPx),
-                            )
+                        path.setGlassRoundRect(
+                            androidx.compose.ui.geometry.Rect(bounds.leftPx, bounds.topPx, bounds.rightPx, bounds.bottomPx),
+                            bounds.cornerRadiusPx,
                         )
                         clipPath(path) {
                             this@onDrawWithContent.drawContent()

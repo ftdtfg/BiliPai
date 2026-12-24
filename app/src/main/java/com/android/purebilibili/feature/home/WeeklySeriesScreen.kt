@@ -106,9 +106,9 @@ private fun WeeklySeriesContent(
     ) && !lowBlurBudget
     // Keep one content source through loading/period changes. It never records the header itself.
     val chromeSource = if (progressiveRequested || themeConfig.liquidGlassEnabled) {
-        rememberChromeBackdropSource()
+        rememberChromeBackdropSource(progressiveTopBlur = progressiveRequested)
     } else null
-    val chromeBackdrop = chromeSource?.takeIf { it.isReady }?.backdrop
+    val chromeBackdrop = chromeSource?.takeIf { it.canDrawTopChrome }?.backdrop
     val progressiveActive = progressiveRequested && chromeBackdrop != null
     val fadeActive = themeConfig.progressiveTopFadeEnabled && !themeConfig.headerBlurEnabled
     val chromeActive = hazeActive || progressiveActive || fadeActive
@@ -116,6 +116,8 @@ private fun WeeklySeriesContent(
     val chromeColor = globalWallpaperAwareChromeColor(pageColor)
 
     AppScaffold(
+        topBarBlurHandledExternally = true,
+        topBarIconBackdropSource = chromeSource,
         modifier = modifier,
         containerColor = pageColor,
         topBar = {
@@ -192,6 +194,15 @@ private fun WeeklySeriesContent(
                 val totalSpacing = cardLayout.outerPaddingDp * 2f + cardLayout.itemSpacingDp * (gridColumns - 1).coerceAtLeast(0)
                 ((contentWidth.value - totalSpacing) / gridColumns.coerceAtLeast(1)).coerceAtLeast(120f)
             }
+            val weeklyCoverDensity = androidx.compose.ui.platform.LocalDensity.current.density
+            val weeklyCoverRequestSpec = remember(weeklyCardWidthDp, weeklyCoverDensity, cardLayout.coverAspectRatio) {
+                resolveHomeCoverRequestSpec(
+                    cardWidthDp = weeklyCardWidthDp,
+                    density = weeklyCoverDensity,
+                    useLowQualityCover = false,
+                    coverAspectRatio = cardLayout.coverAspectRatio,
+                )
+            }
             val weeklyCardStyleConfig = remember(
                 cardLayout,
                 homeSettings.compactVideoStatsOnCover,
@@ -202,6 +213,7 @@ private fun WeeklySeriesContent(
                 gridColumns,
                 weeklyCardWidthDp,
                 homeSettings.singleColumnCardStyle,
+                weeklyCoverRequestSpec,
             ) {
                 com.android.purebilibili.feature.home.components.cards.VideoCardStyleConfig(
                     animationEnabled = false,
@@ -211,6 +223,7 @@ private fun WeeklySeriesContent(
                     showUpBadge = homeSettings.showHomeUpBadges,
                     showUpAvatar = homeSettings.showHomeUpAvatars,
                     homeDurationStyle = homeSettings.homeDurationStyle,
+                    coverRequestSpec = weeklyCoverRequestSpec,
                     coverAspectRatio = cardLayout.coverAspectRatio,
                     compactMetadata = cardLayout.compactMetadata,
                     titleMinLines = cardLayout.titleMinLines,

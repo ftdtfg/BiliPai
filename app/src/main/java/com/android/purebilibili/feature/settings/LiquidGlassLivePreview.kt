@@ -1,5 +1,7 @@
 package com.android.purebilibili.feature.settings
 
+import com.android.purebilibili.core.ui.liquidglass.primitives.GlassCapsuleShape
+import com.android.purebilibili.core.ui.liquidglass.primitives.withGlassCorners
 import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import com.android.purebilibili.core.ui.AppContentColors
 
@@ -70,7 +72,7 @@ import com.android.purebilibili.core.store.LiquidGlassAdvancedSettings
 import com.android.purebilibili.core.store.LiquidGlassMode
 import com.android.purebilibili.core.store.LiquidGlassReadabilityMode
 import com.android.purebilibili.core.store.resolveLiquidGlassAdvancedPreset
-import com.android.purebilibili.core.ui.blur.LocalChromeBackdropRecordingAllowed
+import com.android.purebilibili.core.ui.blur.LocalProgressiveBackdropExposed
 import com.android.purebilibili.core.ui.components.AppSlider
 import com.android.purebilibili.core.ui.components.AppText
 import com.android.purebilibili.core.ui.components.AppTextButton
@@ -830,8 +832,7 @@ internal fun GlassSamplePreview(adjustable: Boolean) {
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
         )
     }
-    val allowed = com.android.purebilibili.core.ui.rememberVisualWorkActive() &&
-        LocalChromeBackdropRecordingAllowed.current &&
+    val allowed = LocalProgressiveBackdropExposed.current &&
         !com.android.purebilibili.core.ui.blur.LocalAppLowBlurBudgetForced.current.value
     if (allowed) {
         LiquidGlassHomeSample(
@@ -863,13 +864,15 @@ private fun LiquidGlassHomeSample(
     // 调整控件仍在视口时，预览图可以已经滚出同一个列表项。
     var previewInViewport by remember { mutableStateOf(true) }
     val backdropSource = rememberChromeBackdropSource(
-        recordingEnabled = previewInViewport && LocalChromeBackdropRecordingAllowed.current,
+        progressiveTopBlur = true,
+        recordingEnabled = previewInViewport && LocalProgressiveBackdropExposed.current &&
+            !com.android.purebilibili.core.ui.blur.LocalAppLowBlurBudgetForced.current.value,
     )
     val backdrop = backdropSource.backdrop
     val tuning = remember(progress, advancedSettings, readabilityMode) {
         resolveLiquidGlassTuning(progress, advancedSettings, readabilityMode)
     }
-    val sampleShape = RoundedCornerShape(24.dp)
+    val sampleShape = RoundedCornerShape(24.dp).withGlassCorners()
     val glassColor = MaterialTheme.colorScheme.surfaceContainer
     val contentColor = AppContentColors.primaryText()
     val adaptiveReadabilityEnabled = readabilityMode == LiquidGlassReadabilityMode.ADAPTIVE
@@ -1022,7 +1025,7 @@ private fun LiquidGlassHomeSample(
                     backdrop = backdrop,
                     containerColor = glassColor,
                     pressProgress = 0f,
-                    shape = CircleShape,
+                    shape = GlassCapsuleShape,
                     drawLens = true,
                     lensIntensity = resolveFloatingDockGeometryScale(
                         previewSearchHeight.value
@@ -1108,7 +1111,7 @@ private fun LiquidGlassHomeSample(
                             backdrop = backdrop,
                             containerColor = glassColor,
                             pressProgress = 0f,
-                            shape = CircleShape,
+                            shape = GlassCapsuleShape,
                             liquidGlassTuning = tuning,
                         )
                         .padding(horizontal = 12.dp),

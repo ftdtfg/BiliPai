@@ -6,11 +6,14 @@ import com.android.purebilibili.data.model.response.FavFolder
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.res.stringResource
 import com.android.purebilibili.R
+import com.android.purebilibili.navigation.isTabSelectionInProgress
 import com.android.purebilibili.navigation.tabIndicatorPosition
+import com.android.purebilibili.navigation.tabSelectedPage
 import com.android.purebilibili.feature.home.effectiveGridColumnCountForWindow
 import com.android.purebilibili.feature.home.effectiveGridColumnCountCompact
 import com.android.purebilibili.feature.home.gridColumnPinchEnabled
 import com.android.purebilibili.core.ui.common.verticalPriorityHorizontalPagerSwipe
+import com.android.purebilibili.navigation3.pageFreeDragNestedScroll
 import com.android.purebilibili.core.ui.components.appActionWithFeedback
 
 import com.android.purebilibili.core.ui.components.wallpaperMediaCardSurface
@@ -85,6 +88,7 @@ import androidx.compose.ui.platform.LocalDensity // [New]
 import androidx.compose.ui.zIndex // [New]
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned // [New]
+import androidx.compose.ui.layout.onPlaced
 import com.android.purebilibili.core.store.SettingsManager // [New]
 import com.android.purebilibili.core.store.CommonListHeaderCollapseMode
 import com.android.purebilibili.core.store.HomeDurationStyle
@@ -799,12 +803,23 @@ fun CommonListScreen(
         historyFilters.size
     }
 
-    LaunchedEffect(historyPagerState.currentPage) {
-        val targetFilter = historyFilters.getOrNull(historyPagerState.currentPage) ?: HistoryContentFilter.ALL
-        if (historyContentFilter != targetFilter) {
-            historyContentFilter = targetFilter
-            selectedHistoryKeys = emptySet()
+    var historyTabSwitchJob by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(historyPagerState, historyFilters) {
+        androidx.compose.runtime.snapshotFlow {
+            resolveSettledHistoryFilter(
+                filters = historyFilters,
+                settledPage = historyPagerState.settledPage,
+                isScrollInProgress = historyPagerState.isScrollInProgress,
+                isTabSelectionInProgress = historyPagerState.isTabSelectionInProgress,
+            )
         }
+            .distinctUntilChanged()
+            .collect { targetFilter ->
+                if (targetFilter != null && historyContentFilter != targetFilter) {
+                    historyContentFilter = targetFilter
+                    selectedHistoryKeys = emptySet()
+                }
+            }
     }
 
     val genericFavoriteCategoryGridState = com.android.purebilibili.core.ui.rememberCompatibleStaggeredGridState()
@@ -1021,12 +1036,14 @@ fun CommonListScreen(
         else -> state.isLoading && state.items.isEmpty()
     }
     val commonListChromeSource = if (isProgressiveTopBlurEnabled || liquidGlassEnabled) {
-        com.android.purebilibili.core.ui.blur.rememberChromeBackdropSource()
+        com.android.purebilibili.core.ui.blur.rememberChromeBackdropSource(
+            progressiveTopBlur = isProgressiveTopBlurEnabled && !isHeaderBlurEnabled,
+        )
     } else {
         null
     }
     val commonListChromeBackdrop = commonListChromeSource?.takeIf {
-        !loadingChromeContent && it.isReady
+        !loadingChromeContent && it.canDrawTopChrome
     }?.backdrop
     val videoCardAppearance = remember(homeSettings, liquidGlassEnabled) {
         resolveCommonListVideoCardAppearance(
@@ -1316,6 +1333,7 @@ fun CommonListScreen(
                             state = historyPagerState,
                             userScrollEnabled = false,
                             modifier = Modifier.fillMaxSize()
+                                .pageFreeDragNestedScroll()
                                 .verticalPriorityHorizontalPagerSwipe(historyPagerState, enabled = !isHistoryBatchMode),
                             beyondViewportPageCount = 0,
                         ) { pageIndex ->
@@ -2238,14 +2256,33 @@ fun CommonListScreen(
 
                     if (historyViewModel != null) {
                         val onHistoryFilterSelected: (HistoryContentFilter) -> Unit = { filter ->
-                            if (filter != historyContentFilter) {
+                            val targetPage = historyFilters.indexOf(filter).coerceAtLeast(0)
+                            val changed = filter != historyContentFilter
+                            if (changed) {
                                 historyContentFilter = filter
                                 selectedHistoryKeys = emptySet()
-                                val targetPage = historyFilters.indexOf(filter).coerceAtLeast(0)
-                                scope.launch {
-                                    if (historyPagerState.currentPage != targetPage) {
-                                        animatePagerSelection(historyPagerState, targetPage)
+                            }
+                            val needsPagerSync = shouldSyncHistoryPagerToTarget(
+                                currentPage = historyPagerState.currentPage,
+                                currentPageOffsetFraction = historyPagerState.currentPageOffsetFraction,
+                                targetPage = targetPage,
+                                isTabSelectionInProgress = historyPagerState.isTabSelectionInProgress,
+                            )
+                            val alreadyTargetingPage =
+                                historyPagerState.tabSelectedPage == targetPage &&
+                                    historyTabSwitchJob?.isActive == true
+                            if (needsPagerSync && !alreadyTargetingPage) {
+                                historyTabSwitchJob?.cancel()
+                                historyTabSwitchJob = scope.launch(
+                                    start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED,
+                                ) {
+                                    animatePagerSelection(historyPagerState, targetPage)
+                                    if (changed) {
+                                        historyPagerGridStates[targetPage]?.scrollToItem(0)
                                     }
+                                }
+                            } else if (changed && !needsPagerSync) {
+                                scope.launch {
                                     historyPagerGridStates[targetPage]?.scrollToItem(0)
                                 }
                             }
@@ -2254,6 +2291,7 @@ fun CommonListScreen(
                             isHistoryPaused = isHistoryPaused,
                             onToggleHistoryPause = historyViewModel::toggleHistoryPause,
                             commonListTabsVisible = commonListTabsVisible,
+                            historyFilters = historyFilters,
                             historyContentFilter = historyContentFilter,
                             onHistoryFilterSelected = onHistoryFilterSelected,
                             isHistoryBatchMode = isHistoryBatchMode,
@@ -3400,6 +3438,35 @@ internal fun CommonListContent(
     }
     val gridOuterPaddingDp = if (isPersonalList) 12 else cardLayout.outerPaddingDp
     val gridItemSpacingDp = if (isPersonalList) 12 else cardLayout.itemSpacingDp
+    val listDensity = LocalDensity.current
+    val listConfiguration = LocalConfiguration.current
+    val commonListCoverRequestSpec = remember(
+        homeFeedCardStyle,
+        listConfiguration.screenWidthDp,
+        listDensity.density,
+        columns,
+        gridOuterPaddingDp,
+        gridItemSpacingDp,
+        isHistoryPersonalList,
+    ) {
+        val safeColumns = columns.coerceAtLeast(1)
+        val viewportWidthDp = if (safeColumns == 1 && !isHistoryPersonalList) {
+            minOf(
+                listConfiguration.screenWidthDp.toFloat(),
+                resolveCommonListSingleColumnMaxWidth().value,
+            )
+        } else {
+            listConfiguration.screenWidthDp.toFloat()
+        }
+        val cardWidthDp = ((viewportWidthDp - gridOuterPaddingDp * 2 - gridItemSpacingDp * (safeColumns - 1)) / safeColumns)
+            .coerceAtLeast(0f)
+        com.android.purebilibili.feature.home.resolveHomeCoverRequestSpec(
+            cardWidthDp = cardWidthDp,
+            density = listDensity.density,
+            useLowQualityCover = false,
+            coverAspectRatio = cardLayout.coverAspectRatio,
+        )
+    }
     val skeletonCoverAspectRatio = cardLayout.coverAspectRatio
     val resolvedGridState = gridState ?: rememberCompatibleStaggeredGridState()
     val fixedHeaderInset = resolveCommonListViewportTopPadding(padding.calculateTopPadding())
@@ -3580,6 +3647,7 @@ internal fun CommonListContent(
                 replaceOwnerWithPublishTime,
                 showOnlineCount,
                 singleColumnCardStyle,
+                commonListCoverRequestSpec,
             ) {
                 com.android.purebilibili.feature.home.components.cards.VideoCardStyleConfig(
                     animationEnabled = false, // The stable item wrapper owns column-switch motion.
@@ -3589,6 +3657,7 @@ internal fun CommonListContent(
                     blurEnabled = videoCardAppearance.blurEnabled,
                     showCoverGlassBadges = videoCardAppearance.showCoverGlassBadges,
                     showInfoGlassBadges = videoCardAppearance.showInfoGlassBadges,
+                    coverRequestSpec = commonListCoverRequestSpec,
                     coverAspectRatio = cardLayout.coverAspectRatio,
                     compactMetadata = cardLayout.compactMetadata,
                     compactCornerFooter = true,
@@ -4044,13 +4113,13 @@ private fun HistoryArticleCard(
     val coverTransitionKey = remember(articleId) {
         resolveArticleSharedTransitionKey(articleId, ArticleSharedElementSlot.COVER)
     }
-    val cardBoundsRef = remember { object { var value: androidx.compose.ui.geometry.Rect? = null } }
+    val cardCoordsRef = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     val triggerArticleClick = articleCardClick@{
         if (CardPositionManager.isVideoNavigationDebounceActive()) {
             // 防抖窗口内的点击注定被导航层拒绝；recordCardPosition 同样会清空在飞转场的冻结像素。
             return@articleCardClick
         }
-        cardBoundsRef.value?.let { bounds ->
+        cardCoordsRef[0]?.takeIf { it.isAttached }?.boundsInRoot()?.let { bounds ->
             CardPositionManager.recordCardPosition(
                 bounds = bounds,
                 screenWidth = screenWidthPx,
@@ -4086,8 +4155,8 @@ private fun HistoryArticleCard(
             .fillMaxWidth()
             .adaptiveCardHoverEffect(shape = AppShapes.container(ContainerLevel.Sheet))
             .then(cardSurface.modifier)
-            .onGloballyPositioned { coordinates ->
-                cardBoundsRef.value = coordinates.boundsInRoot()
+            .onPlaced { coordinates ->
+                cardCoordsRef[0] = coordinates
             }
             .onSecondaryClick(secondaryClickHandler)
             .appCombinedClickable(
@@ -5036,6 +5105,7 @@ private fun CommonListHistoryFilters(
     isHistoryPaused: Boolean,
     onToggleHistoryPause: () -> Unit,
     commonListTabsVisible: Boolean,
+    historyFilters: List<HistoryContentFilter>,
     historyContentFilter: HistoryContentFilter,
     onHistoryFilterSelected: (HistoryContentFilter) -> Unit,
     isHistoryBatchMode: Boolean,
@@ -5075,7 +5145,7 @@ private fun CommonListHistoryFilters(
             liquidGlassAdaptIndicatorToLabel = !com.android.purebilibili.core.ui.LocalAppThemeConfig.current.liquidGlassEnabled,
             role = com.android.purebilibili.core.ui.components.AppTabRowRole.FILTER,
             options = historyFilterOptions,
-            selectedValue = historyContentFilter,
+            selectedValue = historyFilters.getOrElse(historyPagerState.tabSelectedPage) { historyContentFilter },
             onSelectionChange = onHistoryFilterSelected,
             enabled = !isHistoryBatchMode,
             scrollable = historyFilterChrome.itemWidthDp != null,
@@ -5098,7 +5168,10 @@ private fun CommonListHistoryFilters(
             indicatorPositionProvider = {
                 historyPagerState.tabIndicatorPosition
             },
-            isScrollInProgressProvider = { historyPagerState.isScrollInProgress },
+            isScrollInProgressProvider = {
+                historyPagerState.isScrollInProgress || historyPagerState.isTabSelectionInProgress
+            },
+            pagerTargetPositionProvider = { historyPagerState.tabSelectedPage.toFloat() },
         )
     }
     Spacer(modifier = Modifier.height(AppSpacingTokens.Small))

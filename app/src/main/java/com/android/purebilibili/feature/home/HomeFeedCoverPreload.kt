@@ -1,10 +1,12 @@
 package com.android.purebilibili.feature.home
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -16,6 +18,7 @@ import coil3.ImageLoader
 import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
+import com.android.purebilibili.core.ui.HighPriorityMotionLock
 import com.android.purebilibili.core.ui.components.LocalPageImageMemory
 import com.android.purebilibili.core.ui.components.PageImageMemory
 import com.android.purebilibili.core.util.BackgroundLane
@@ -63,6 +66,7 @@ internal fun resolveHomeCoverVisibleRowCount(visibleItemCount: Int, columns: Int
 internal data class HomeCoverScrollMotion(
     val scrolling: Boolean,
     val direction: HomeScrollDirection,
+    val highPriorityMotionActive: Boolean = false,
 )
 
 /** 列表或尺寸变化会替换请求；滚动只更新窗口，不中断已开始的图片解码。 */
@@ -85,6 +89,7 @@ internal fun HomeFeedCoverPreload(
     val context = LocalContext.current
     val loader = imageLoader ?: context.imageLoader
     val memory = LocalPageImageMemory.current
+    val highPriorityMotionActive = HighPriorityMotionLock.isActive.collectAsState()
     val enabled = allowed && !memory.released && !isDataSaverActive && aheadCount > 0
     val generation = memory.generation
     val ledger = remember(loader, memory, generation) { HomeCoverPrefetchLedger() }
@@ -127,6 +132,7 @@ internal fun HomeFeedCoverPreload(
                                 gridState.lastScrolledForward -> HomeScrollDirection.FORWARD
                                 else -> HomeScrollDirection.IDLE
                             },
+                            highPriorityMotionActive = highPriorityMotionActive.value,
                         )
                     },
                     visibleVideoRange = visibleVideoRange,
@@ -143,7 +149,9 @@ internal fun HomeFeedCoverPreload(
                 consumeHomeCoverPreloadWindows(
                     windowFlow = windowFlow,
                     needsPreload = { index ->
-                        val source = resolveHomeCoverImageSource(videos[index], false, requestSpec)
+                        val source = resolveHomeCoverImageSource(
+                            resolvePreloadOfficial43Video(videos[index], requestSpec), false, requestSpec,
+                        )
                         source.url.isNotBlank() && !ledger.isPrefetched(source.cacheKey)
                     },
                 ) { lane, index, isCurrent ->
@@ -178,9 +186,33 @@ internal suspend fun produceHomeCoverPreloadWindows(
     isMeteredNetwork: Boolean,
     maxItems: Int,
     windowFlow: MutableStateFlow<HomeCoverPreloadWindow>,
+    uptimeMillis: () -> Long = SystemClock::uptimeMillis,
 ) {
     snapshotFlow(motion).collectLatest { movement ->
+        var previousAnchorIndex: Int? = null
+        var previousSampleMs = 0L
+        var speedTier = HomeScrollSpeedTier.IDLE
         snapshotFlow { visibleVideoRange.value }.collect { visible ->
+            val nowMs = uptimeMillis()
+            val anchor = visible?.first
+            val rowsPerSec = if (movement.scrolling && anchor != null && previousAnchorIndex != null) {
+                resolveHomeScrollRowsPerSecond(
+                    previousAnchorIndex = previousAnchorIndex!!,
+                    currentAnchorIndex = anchor,
+                    columns = columns,
+                    elapsedMillis = nowMs - previousSampleMs,
+                )
+            } else {
+                0f
+            }
+            speedTier = resolveHomeScrollSpeedTier(
+                isScrolling = movement.scrolling,
+                rowsPerSecond = rowsPerSec,
+                previousTier = speedTier,
+            )
+            previousAnchorIndex = anchor
+            previousSampleMs = nowMs
+
             windowFlow.value = resolveHomeCoverPreloadWindow(
                 visibleVideoRange = visible,
                 totalItemCount = totalItemCount,
@@ -192,6 +224,8 @@ internal suspend fun produceHomeCoverPreloadWindows(
                 isLowRamDevice = isLowRamDevice,
                 isMeteredNetwork = isMeteredNetwork,
                 maxItems = maxItems,
+                suspendForFastFlingOrMotion = movement.highPriorityMotionActive ||
+                    speedTier == HomeScrollSpeedTier.FAST_FLING,
             )
             if (movement.scrolling) delay(HOME_COVER_PRELOAD_SCROLL_THROTTLE_MS)
         }
@@ -213,7 +247,7 @@ private suspend fun preloadHomeCover(
     memory: PageImageMemory,
     generation: Long,
 ) {
-    val video = videos[index]
+    val video = resolvePreloadOfficial43Video(videos[index], requestSpec)
     val source = resolveHomeCoverImageSource(video, false, requestSpec)
     if (source.url.isBlank() || ledger.isPrefetched(source.cacheKey)) return
     if (!inFlight.add(source.cacheKey)) return

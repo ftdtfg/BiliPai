@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.audio.screen
 
+import com.android.purebilibili.core.ui.liquidglass.primitives.withGlassCorners
 import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import androidx.compose.ui.res.stringResource
 import com.android.purebilibili.R
@@ -2775,8 +2776,14 @@ private fun ImmersiveBottomQueueShelf(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val panelShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    val queueListState = rememberLazyListState()
+    val panelShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp).withGlassCorners(glassEnabled)
+    val initialQueueScrollIndex = resolveMusicQueueInitialScrollIndex(
+        queueSize = queue.size,
+        currentIndex = currentIndex,
+    )
+    val queueListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialQueueScrollIndex,
+    )
     var draggedKey by remember { mutableStateOf<String?>(null) }
     val dragCenter = remember { mutableFloatStateOf(0f) }
     val latestQueue by rememberUpdatedState(queue)
@@ -2794,6 +2801,16 @@ private fun ImmersiveBottomQueueShelf(
         surfaceColor = MaterialTheme.colorScheme.surface,
     ).copy(alpha = 0.92f)
     val coverFlowMode = isQueueCoverFlow && queue.isNotEmpty()
+    LaunchedEffect(coverFlowMode) {
+        if (!coverFlowMode && queue.isNotEmpty() && draggedKey == null) {
+            queueListState.scrollToItem(
+                resolveMusicQueueInitialScrollIndex(
+                    queueSize = queue.size,
+                    currentIndex = currentIndex,
+                )
+            )
+        }
+    }
     // 跟手拖拽：下拉随手偏移，松手按阈值决定关闭或回弹，可中途打断反向。
     val dragScope = rememberCoroutineScope()
     val dragOffsetY = remember { Animatable(0f) }
@@ -2924,7 +2941,7 @@ private fun ImmersiveBottomQueueShelf(
                     if (queue.isNotEmpty()) {
                         AppSurface(
                             onClick = onToggleQueueCoverFlow,
-                            shape = AppShapes.container(ContainerLevel.Pill),
+                            shape = AppShapes.container(ContainerLevel.Pill).withGlassCorners(glassEnabled),
                             color = if (glassEnabled && miuixBackdrop != null) Color.Transparent
                                 else resolveMusicGlassContainerColor(glassTintColor, isDarkEnvironment),
                             border = if (glassEnabled && miuixBackdrop != null) null
@@ -2940,7 +2957,7 @@ private fun ImmersiveBottomQueueShelf(
                                                 liquidGlassTuning = liquidGlassTuning,
                                             ),
                                             pressProgress = 0f,
-                                            shape = AppShapes.container(ContainerLevel.Pill),
+                                            shape = AppShapes.container(ContainerLevel.Pill).withGlassCorners(glassEnabled),
                                             liquidGlassTuning = liquidGlassTuning,
                                             darkTheme = isDarkEnvironment,
                                         )
@@ -5262,7 +5279,7 @@ private fun LyricsPrimaryControls(
         onLightBackground = themeOnLight,
         onDarkBackground = themeOnDark,
     )
-    val panelShape = AppShapes.borderedContainer(ContainerLevel.Card)
+    val panelShape = AppShapes.borderedContainer(ContainerLevel.Card).withGlassCorners(glassEnabled)
     val panelMaterial = LocalMusicPlayerMaterial.current.copy(
         surfaceColor = panelColor,
         contentColor = panelContentColor,
@@ -6053,7 +6070,7 @@ private fun GlassTextButton(
 ) {
     val elasticState = rememberAppElasticPressState()
     val useLiquidGlass = glassEnabled && miuixBackdrop != null
-    val shape = CircleShape
+    val shape = CircleShape.withGlassCorners(glassEnabled)
     val containerColor = if (isSelected) {
         MusicAccentColor.copy(alpha = 0.26f)
     } else {
@@ -6393,7 +6410,23 @@ private fun ExpandedQueuePane(
     modifier: Modifier = Modifier
 ) {
     var isCoverFlowView by remember { mutableStateOf(true) }
-    val panelShape = AppShapes.borderedContainer(ContainerLevel.Card)
+    val queueListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = resolveMusicQueueInitialScrollIndex(
+            queueSize = queue.size,
+            currentIndex = currentIndex,
+        )
+    )
+    LaunchedEffect(isCoverFlowView) {
+        if (!isCoverFlowView && queue.isNotEmpty()) {
+            queueListState.scrollToItem(
+                resolveMusicQueueInitialScrollIndex(
+                    queueSize = queue.size,
+                    currentIndex = currentIndex,
+                )
+            )
+        }
+    }
+    val panelShape = AppShapes.borderedContainer(ContainerLevel.Card).withGlassCorners(glassEnabled)
     val panelColor = resolveMusicImmersivePanelColor(
         glassTintColor,
         MaterialTheme.colorScheme.surface,
@@ -6508,6 +6541,7 @@ private fun ExpandedQueuePane(
                 }
             } else {
                 LazyColumn(
+                    state = queueListState,
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -6743,6 +6777,15 @@ private suspend fun loadMusicArtwork(
 internal fun formatMusicTime(ms: Long): String {
     val totalSeconds = ms.coerceAtLeast(0L) / 1000L
     return "%02d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
+}
+
+internal fun resolveMusicQueueInitialScrollIndex(
+    queueSize: Int,
+    currentIndex: Int,
+): Int {
+    if (queueSize <= 0) return 0
+    val safeIndex = currentIndex.coerceIn(0, queueSize - 1)
+    return (safeIndex - 1).coerceAtLeast(0)
 }
 
 

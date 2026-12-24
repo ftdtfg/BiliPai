@@ -324,13 +324,22 @@ fun DynamicDetailScreen(
     var previewInitialIndex by remember { mutableIntStateOf(0) }
     var previewSourceRect by remember { mutableStateOf<ImagePreviewSourceAnchor?>(null) }
     var previewTextContent by remember { mutableStateOf<ImagePreviewTextContent?>(null) }
+    val dynamicOverlayActive = subReplyState.visible || showImagePreview || showRepostDialog != null ||
+        pendingReport != null || editingAction != null || pendingMessageShare != null || reactionItem != null
+    com.android.purebilibili.navigation3.SuppressPageFreeDragReturn(dynamicOverlayActive)
     StatusBarScrollableContent(
         activeCommentListState,
-        enabled = !subReplyState.visible && !showImagePreview && showRepostDialog == null &&
-            pendingReport == null && editingAction == null && pendingMessageShare == null && reactionItem == null,
+        enabled = !dynamicOverlayActive,
     )
-    LaunchedEffect(commentsRefreshError) {
-        commentsRefreshError?.let { message ->
+    LaunchedEffect(commentsRefreshError, comments.isEmpty(), commentsLoading, uiState) {
+        val message = commentsRefreshError ?: return@LaunchedEffect
+        val detailDynamicId = (uiState as? DynamicDetailUiState.Success)?.item?.id_str
+        val inlineErrorVisible = commentUiState.pinnedReplyError == null &&
+            commentUiState.refreshError != null &&
+            commentUiState.dynamicId == detailDynamicId &&
+            comments.isEmpty() &&
+            !commentsLoading
+        if (!inlineErrorVisible) {
             showFeedback(message)
         }
     }
@@ -508,8 +517,14 @@ fun DynamicDetailScreen(
                     interactionViewModel.likeDynamic(
                         dynamicId = targetDynamicId,
                         knownIsLiked = isLiked,
-                    ) { _, message ->
-                        showFeedback(message)
+                    ) { success, message ->
+                        if (message.isNotBlank() && com.android.purebilibili.feature.comment.shouldShowLikeFeedbackMessage(
+                                success = success,
+                                bannerEnabled = com.android.purebilibili.core.store.SettingsManager.isLikeFeedbackBannerEnabledSync(context),
+                            )
+                        ) {
+                            showFeedback(message)
+                        }
                     }
                 }
                 val dynamicStats = state.item.modules.module_stat

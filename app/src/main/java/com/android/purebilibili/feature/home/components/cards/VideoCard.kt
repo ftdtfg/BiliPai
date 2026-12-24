@@ -55,6 +55,7 @@ import com.android.purebilibili.core.ui.wallpaper.sharedGlobalWallpaperBackgroun
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -145,7 +146,10 @@ import com.android.purebilibili.feature.home.LocalHomeWallpaperViewport
 import com.android.purebilibili.feature.home.LocalHomeWallpaperCoordinates
 import com.android.purebilibili.feature.home.HomeCoverRequestSpec
 import com.android.purebilibili.feature.home.resolveHomeCoverImageSource
+import com.android.purebilibili.feature.home.rememberOfficial43CoverState
+import com.android.purebilibili.feature.home.withOfficial43CoverState
 import com.android.purebilibili.core.ui.ContainerLevel
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick as semanticClick
@@ -832,6 +836,8 @@ internal fun ElegantVideoCard(
 
     val coverContentScale = resolveHomeFeedCoverContentScale(styleConfig.coverAspectRatio)
     val useLowQualityCover = styleConfig.isDataSaverActive && styleConfig.preferLowQualityCover
+    val official43State = rememberOfficial43CoverState(video, styleConfig.coverRequestSpec)
+    val coverVideo = video.withOfficial43CoverState(official43State)
     val coverCacheKey: String
     val coverUrl: String
     val premiumBadgeLabel: String?
@@ -842,7 +848,8 @@ internal fun ElegantVideoCard(
         video.id,
         video.cid,
         video.title,
-        video.pic,
+        coverVideo.pic,
+        coverVideo.pic43,
         video.rights,
         video.isChargingArc,
         video.isUpowerExclusive,
@@ -853,7 +860,7 @@ internal fun ElegantVideoCard(
         styleConfig.coverRequestSpec,
     ) {
         val source = resolveHomeCoverImageSource(
-            video = video,
+            video = coverVideo,
             useLowQualityCover = useLowQualityCover,
             requestSpec = styleConfig.coverRequestSpec,
             coverAspectRatio = styleConfig.coverAspectRatio,
@@ -1969,7 +1976,10 @@ private fun VideoCardCoverSection(
                 mod.semantics { semanticClick(label = playLabel) { requestCardClick(); true } }
             }
             .aspectRatio(styleConfig.coverAspectRatio)
-            .clip(coverShape)
+            // 外层 Column 已用统一对称圆角裁剪卡片轮廓；正常滚动期仅做轴对齐 clipToBounds，
+            // 避免「外层对称 RRect + 内层非对称 topRounded」嵌套裁剪在 Skia Vulkan 每帧重建并上传 515x322 遮罩纹理。
+            // 仅在点击/返回准备独立封面转场图层时保留 topRounded。
+            .then(if (captureState != null) Modifier.clip(coverShape) else Modifier.clipToBounds())
             .onPlaced { coordsRefs.cover = it }
             .then(if (styleConfig.coverRequestSpec == null) {
                 Modifier.onSizeChanged(onMeasuredCoverSize)
@@ -2017,6 +2027,9 @@ private fun VideoCardCoverSection(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                // 封面角标/遮罩为纯展示叠加信息，卡片主点击与标题/UP/更多菜单已提供完整无障碍语义；
+                // 清空内部碎语义节点，显著降低开启系统无障碍服务（如 Scene）时每帧滚动的语义树遮挡遍历开销。
+                .clearAndSetSemantics {}
                 .recordNativeVideoCardLayer(
                     layer = captureState?.coverOverlayLayer,
                     freezeProvider = {
@@ -2271,26 +2284,41 @@ private fun ColumnScope.VideoCardInfoSection(
                 Spacer(modifier = Modifier.height(infoTopPadding))
             }
 
-            AppText(
-                text = highlightedTitle ?: AnnotatedString(video.title),
-                maxLines = videoCardTitleMaxLines(styleConfig.titleMaxLines),
-                minLines = styleConfig.titleMinLines,
-                overflow = videoCardTitleOverflow(),
-                style = contentTypography.title.copy(
-                    color = adaptiveContentColors.titleColor,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .let { mod ->
-                        val titleA11y = stringResource(R.string.w8h_video_title_a11y, video.title)
-                        val playLabel = stringResource(R.string.w8h_play_video)
-                        mod.semantics {
-                            contentDescription = titleA11y
-                            semanticClick(label = playLabel) { requestCardClick(); true }
-                        }
-                    }
-                    .onPlaced { coordsRefs.title = it },
+            val titleMaxLines = videoCardTitleMaxLines(styleConfig.titleMaxLines)
+            val titleOverflow = videoCardTitleOverflow()
+            val titleStyle = contentTypography.title.copy(
+                color = adaptiveContentColors.titleColor,
             )
+            val titleA11y = stringResource(R.string.w8h_video_title_a11y, video.title)
+            val playLabel = stringResource(R.string.w8h_play_video)
+            val titleModifier = Modifier
+                .fillMaxWidth()
+                .semantics {
+                    contentDescription = titleA11y
+                    semanticClick(label = playLabel) { requestCardClick(); true }
+                }
+                .onPlaced { coordsRefs.title = it }
+            // 普通标题直接走 String 重载（TextStringSimpleNode 快路径），
+            // 避免包装 AnnotatedString 触发 TextAnnotatedStringNode 双次 StaticLayout 测量。
+            if (highlightedTitle != null) {
+                AppText(
+                    text = highlightedTitle,
+                    maxLines = titleMaxLines,
+                    minLines = styleConfig.titleMinLines,
+                    overflow = titleOverflow,
+                    style = titleStyle,
+                    modifier = titleModifier,
+                )
+            } else {
+                AppText(
+                    text = video.title,
+                    maxLines = titleMaxLines,
+                    minLines = styleConfig.titleMinLines,
+                    overflow = titleOverflow,
+                    style = titleStyle,
+                    modifier = titleModifier,
+                )
+            }
 
             if (bottomAlignedMetadata) Spacer(modifier = Modifier.weight(1f))
             Spacer(modifier = Modifier.height(if (compactMetadata) AppSpacingTokens.ExtraSmall else AppSpacingTokens.ExtraSmall + AppSpacingTokens.Micro))
@@ -2692,7 +2720,7 @@ internal fun VideoCardStatusBadges(
     modifier: Modifier,
 ) {
     FeedVideoStatusBadges(
-        bvid = video.bvid,
+        bvid = video.bvid.ifBlank { video.aid.takeIf { it > 0L }?.let { "av$it" }.orEmpty() },
         labels = video.statusLabels.ifEmpty { listOfNotNull(premiumBadgeLabel) },
         modifier = modifier,
     )
@@ -2889,10 +2917,11 @@ private fun videoCardCoverInfoBackground(
     isDarkCardTheme: Boolean,
     coverPlate: VideoCardCoverPlate,
 ): Modifier {
-    // 信息区复用已模糊的小封面；文字和封面原图保留在各自的清晰层。
+    // 信息区复用已模糊的小封面；底部圆角由外层卡片 Column.clip(adaptiveHoverShape) 统一裁剪，
+    // 这里仅用矩形 clipToBounds 避免嵌套非对称圆角触发 Skia 逐帧上传裁剪遮罩纹理。
     return Modifier
         .fillMaxWidth()
-        .clip(infoSurfaceShape)
+        .clipToBounds()
         .drawWithCache {
             val outline = infoSurfaceShape.createOutline(size, layoutDirection, this)
             // 描边的一半由外层裁剪去掉，保留向内的 0.5dp。
@@ -2943,13 +2972,12 @@ private fun videoCardWallpaperInfoBackground(
     val homeScrollTickProvider = LocalHomeScrollTickProvider.current
     val wallpaperHazeState = LocalWallpaperHazeState.current
     // Wallpaper-only Haze for realtime blur (never main content HazeState).
+    // resolveBlurBudget 不按滚动/转场切换采样档位，避免起滑/停滑时整屏卡片无效重组。
     val hazeModifier = if (useRealtimeInfoHaze) {
         Modifier.unifiedBlur(
             hazeState = requireNotNull(wallpaperHazeState),
             shape = infoSurfaceShape,
             surfaceType = BlurSurfaceType.BOTTOM_BAR,
-            isScrolling = LocalHomeCardScrolling.current?.value == true,
-            isTransitionRunning = LocalHomeCardTransitionRunning.current?.value == true,
             forceLowBudget = false
         )
     } else {
@@ -2968,7 +2996,7 @@ private fun videoCardWallpaperInfoBackground(
     val baseBorderColor = MediaContrastPalette.Foreground
     return Modifier
         .fillMaxWidth()
-        .clip(infoSurfaceShape)
+        .clipToBounds()
         // Include the wallpaper in the recorded native pixels before freezing on click.
         // A translucent plate alone would blend with the detail page during handoff.
         .then(
@@ -3144,7 +3172,9 @@ private fun VideoCardMetadata(
                 HorizontalVideoStatRow(
                     playText = primaryStatText,
                     danmakuText = secondaryStatText.orEmpty(),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics(mergeDescendants = true) {},
                 )
 
                 val onlineCount = onlineCountState?.value.orEmpty()
@@ -3486,14 +3516,12 @@ internal fun HomeVideoBadgePill(
         // Wallpaper-only HazeState (sibling source), never main content HazeState —
         // badges live inside the main hazeSource and would SO the render tree otherwise.
         val hazeState = LocalWallpaperHazeState.current
-        // Motion changes input sampling quality while keeping blur radius and fill stable.
+        // resolveBlurBudget 不按滚动/转场切换采样档位，避免起滑/停滑时整屏徽章无效重组。
         val glassModifier = if (useRealtimeHaze && hazeState != null) {
             modifier.unifiedBlur(
                 hazeState = hazeState,
                 shape = shape,
                 surfaceType = BlurSurfaceType.BOTTOM_BAR,
-                isScrolling = LocalHomeCardScrolling.current?.value == true,
-                isTransitionRunning = LocalHomeCardTransitionRunning.current?.value == true,
                 forceLowBudget = false
             )
         } else {

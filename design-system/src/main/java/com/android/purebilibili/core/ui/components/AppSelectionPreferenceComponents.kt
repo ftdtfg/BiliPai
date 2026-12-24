@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -36,8 +37,9 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -110,6 +112,8 @@ data class AppSingleChoicePopupRequest(
     val onSourceVisibilityChange: (Boolean) -> Unit = {},
     val carriedPress: AppSingleChoicePopupPress? = null,
     val menu: AppGlassMenuRequest? = null,
+    /** 菜单定位沿用打开时的快照，文字形变跟随列表中的控件。 */
+    val liveControlBounds: State<androidx.compose.ui.geometry.Rect?>? = null,
 )
 
 /**
@@ -162,9 +166,12 @@ fun <T> AppSingleChoicePreference(
         sameWindow && LocalAppThemeConfig.current.popupGlassEnabled
     }
     if (glassPresenter != null) {
-        var anchorBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+        // 仅持有 LayoutCoordinates 引用，滚动期不遍历坐标树也不回写快照状态；
+        // 仅在点击/按住打开弹窗或弹窗展示期间更新控制区边界。
+        val anchorCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+        val controlCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
         val selectedLabel = options.firstOrNull { it.value == selectedValue }?.label
-        var controlBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+        val controlBounds = remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
         var sourceVisible by remember { mutableStateOf(true) }
         val controlLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
         val selectWithFeedback = appValueChangeWithFeedback<Any?> { value ->
@@ -174,6 +181,9 @@ fun <T> AppSingleChoicePreference(
             }
         }
         val presentChoice: (AppSingleChoicePopupPress?) -> Unit = { press ->
+            val currentAnchor = anchorCoords[0]?.takeIf { it.isAttached }?.boundsInWindow()
+            val currentControl = controlCoords[0]?.takeIf { it.isAttached }?.boundsInWindow(clipBounds = false)
+            controlBounds.value = currentControl
             @Suppress("UNCHECKED_CAST")
             glassPresenter.present(
                 request = AppSingleChoicePopupRequest(
@@ -181,9 +191,10 @@ fun <T> AppSingleChoicePreference(
                     carriedPress = press,
                     options = options as List<AppChoiceOption<Any>>,
                     selectedValue = selectedValue as Any?,
-                    anchorBoundsInWindow = anchorBounds,
+                    anchorBoundsInWindow = currentAnchor,
                     centered = presentation == AppSingleChoicePresentation.CENTERED_DIALOG,
-                    controlBoundsInWindow = controlBounds,
+                    controlBoundsInWindow = currentControl,
+                    liveControlBounds = controlBounds,
                     sourceLayer = controlLayer,
                     onSourceVisibilityChange = { visible -> sourceVisible = visible },
                     optionLeading = if (optionLeading != null) {
@@ -197,13 +208,18 @@ fun <T> AppSingleChoicePreference(
         }
         val pressModifier = rememberChoicePopupPressModifier(
             enabled = enabled && presentation == AppSingleChoicePresentation.WINDOW_POPUP,
-            toWindow = { local -> (controlBounds?.topLeft ?: androidx.compose.ui.geometry.Offset.Zero) + local },
+            toWindow = { local ->
+                val currentTopLeft = controlCoords[0]?.takeIf { it.isAttached }
+                    ?.boundsInWindow(clipBounds = false)?.topLeft
+                    ?: androidx.compose.ui.geometry.Offset.Zero
+                currentTopLeft + local
+            },
             onOpen = { presentChoice(it) },
         )
         Box(
             modifier = modifier
                 .alpha(if (enabled) 1f else 0.6f)
-                .onGloballyPositioned { anchorBounds = it.boundsInWindow() },
+                .onPlaced { anchorCoords[0] = it },
         ) {
             AppPreference(
                 icon = icon,
@@ -217,7 +233,12 @@ fun <T> AppSingleChoicePreference(
                             .widthIn(max = 160.dp)
                             .heightIn(min = 32.dp)
                             .then(pressModifier)
-                            .onGloballyPositioned { controlBounds = it.boundsInWindow() }
+                            .onPlaced {
+                                controlCoords[0] = it
+                                if (!sourceVisible) {
+                                    controlBounds.value = it.boundsInWindow(clipBounds = false)
+                                }
+                            }
                             .drawWithContent {
                                 controlLayer.record { this@drawWithContent.drawContent() }
                                 if (sourceVisible) drawLayer(controlLayer)
