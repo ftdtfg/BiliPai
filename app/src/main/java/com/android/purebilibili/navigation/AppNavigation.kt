@@ -2990,6 +2990,19 @@ fun AppNavigation(
                 !com.android.purebilibili.feature.web.shouldOpenWebUrlExternally(it.url)
         }
         val floatingBackdropDemand = remember { com.android.purebilibili.core.ui.blur.FloatingChromeBackdropDemand() }
+        val homeDockFeed = remember { com.android.purebilibili.feature.home.HomeDockFeed() }
+        val rootOwnsMovingWallpaper = globalWallpaperEnabled && !wallpaperIsStatic
+        val canBorrowHomeDockBackdrop = com.android.purebilibili.feature.home.canReuseHomeDockBackdropSource(
+            isMainHostTop = isMainHostTop,
+            isHomeTabSelected = currentBottomNavItem == BottomNavItem.HOME,
+            navSettledNow = navSettledNow,
+            effectiveCardIdle = effectiveCardIdle,
+            cardTransitionGestureActive = cardTransitionGestureActive,
+            companionVideoDetailVisible = companionVideoDetailVisible,
+            rootOwnsMovingWallpaper = rootOwnsMovingWallpaper,
+            navigationWindowVisible = navigationWindowVisible,
+            floatingBackdropDemandActive = floatingBackdropDemand.isRequired,
+        )
         val backdropAndMotion = rememberAppNavigationBottomBarBackdropState(
             bulletinController = bulletinController,
             navigationBackdropCaptureEnabled = navigationBackdropCaptureEnabled,
@@ -3007,6 +3020,10 @@ fun AppNavigation(
             dockHostsAudioBar = dockHostsAudioBar,
             showAudioNowPlayingIndependent = showAudioNowPlayingIndependent,
             floatingBackdropDemand = floatingBackdropDemand,
+            useSideNavigation = useSideNavigation,
+            hasMainHazeState = mainHazeState != null,
+            homeDockFeed = homeDockFeed,
+            canBorrowHomeDockBackdrop = canBorrowHomeDockBackdrop,
             cardTransitionEnabled = cardTransitionEnabled,
             sharedVideoCardTransitionEnabled = sharedVideoCardTransitionEnabled,
             systemReduceMotion = systemReduceMotion,
@@ -3019,7 +3036,10 @@ fun AppNavigation(
         val bulletinBlurAllowed = backdropAndMotion.bulletinBlurAllowed
         val recordBottomBarBackdrop = backdropAndMotion.recordBottomBarBackdrop
         val bottomBarBackdropSource = backdropAndMotion.bottomBarBackdropSource
-        val bottomBarBackdrop = backdropAndMotion.bottomBarBackdrop
+        val bottomBarBackdrop = backdropAndMotion.dockBackdrop
+        val floatingChromeBackdrop = backdropAndMotion.floatingChromeBackdrop
+        val dockHazeState = backdropAndMotion.sharedHomeHaze ?: mainHazeState
+        val attachMainHazeSource = backdropAndMotion.attachMainHazeSource
         val componentMotionEnabled = backdropAndMotion.componentMotionEnabled
         val nowPlayingOverlayPadding = if (showAudioNowPlayingInDock || showAudioNowPlayingIndependent) {
             com.android.purebilibili.core.ui.NowPlayingBarOverlayAvoidancePadding
@@ -3034,7 +3054,7 @@ fun AppNavigation(
             componentMotionEnabled = componentMotionEnabled,
             systemReduceMotion = systemReduceMotion,
             videoCardSourceTrackingEnabled = videoCardSourceTrackingEnabled,
-            bottomBarBackdrop = bottomBarBackdrop,
+            bottomBarBackdrop = floatingChromeBackdrop,
             floatingBackdropDemand = floatingBackdropDemand,
             appBulletinController = appBulletinController,
             onPushKey = ::pushNavigation3Key,
@@ -3182,7 +3202,12 @@ fun AppNavigation(
                 return started
             }
 
-            var liveNavigationExitPending by remember { mutableStateOf(false) }
+            val exitLiveRoom = rememberLiveRoomExit(
+                context = context,
+                manager = miniPlayerManager,
+                currentRoom = { navigation3BackStack.lastOrNull() as? BiliPaiNavKey.Live },
+                pop = { replaceNavigation3BackStack(popBiliPaiNavKey(navigation3BackStack)) },
+            )
             var inboxConversationVisible by remember { mutableStateOf(false) }
             val performSystemBackAction: () -> Unit = {
                 if (companionSessionVisible) {
@@ -3198,26 +3223,7 @@ fun AppNavigation(
                         val currentVideoKey = navigation3BackStack.lastOrNull() as? BiliPaiNavKey.VideoDetail
                         val currentLiveKey = navigation3BackStack.lastOrNull() as? BiliPaiNavKey.Live
                         if (currentLiveKey != null) {
-                            if (!liveNavigationExitPending) {
-                                liveNavigationExitPending = true
-                                coroutineScope.launch {
-                                    try {
-                                        // 在返回时读取持久化值，避免首帧默认开启覆盖用户已关闭的偏好。
-                                        val enabled = SettingsManager.getLiveAutoMiniPlayerEnabled(context).first()
-                                        if (navigation3BackStack.lastOrNull() == currentLiveKey) {
-                                            val manager = miniPlayerManager
-                                            val roomId = currentLiveKey.roomId.toLongOrNull() ?: 0L
-                                            val retained = manager?.prepareLiveMiniPlayerOnExit(roomId, enabled) == true
-                                            if (!retained && manager?.isLiveMode == true && manager.currentRoomId == roomId) {
-                                                manager.markLeavingByNavigation(forceStop = true)
-                                            }
-                                            replaceNavigation3BackStack(popBiliPaiNavKey(navigation3BackStack))
-                                        }
-                                    } finally {
-                                        liveNavigationExitPending = false
-                                    }
-                                }
-                            }
+                            exitLiveRoom(currentLiveKey)
                         } else if (currentVideoKey != null) {
                             popVideoDetailWithSharedReturnState(
                                 videoKey = currentVideoKey,
@@ -3349,9 +3355,7 @@ fun AppNavigation(
                         // [Fix] 将内容标记为全局底栏模糊的源
                         // 必须添加 hazeSource，否则底栏的 hazeEffect 无法获取背景内容，导致模糊失效
                         .then(
-                            if (navigationBackdropCaptureEnabled && isBottomBarBlurEnabled && mainHazeState != null &&
-                                (!isVideoDetailDestination || recordBottomBarBackdrop)
-                            ) {
+                            if (attachMainHazeSource && mainHazeState != null) {
                                 Modifier.hazeSourceCompat(mainHazeState)
                             } else {
                                 Modifier
@@ -3858,6 +3862,7 @@ fun AppNavigation(
                 @Composable
                 fun RenderHomeEntryContent(key: BiliPaiNavKey, isBottomPagerPageActive: Boolean, isBottomPagerPageVisibleDuringNavigation: Boolean) {
                     HomeScreen(
+                        dockFeed = homeDockFeed,
                         viewModel = homeViewModel,
                         homeTopTabSettings = homeTopTabSettings,
                         availableFeedWidth = companionFeedWidth,
@@ -6335,7 +6340,7 @@ fun AppNavigation(
                     audioNowPlayingBarOpensAudioMode = audioNowPlayingBarOpensAudioMode,
                     nowPlayingGlassEnabled = effectiveHomeSettings.nowPlayingGlassEnabled,
                     isBottomBarBlurEnabled = isBottomBarBlurEnabled,
-                    mainHazeState = mainHazeState,
+                    mainHazeState = dockHazeState,
                     bottomBarBackdrop = bottomBarBackdrop,
                     liquidGlassRenderConfig = liquidGlassRenderConfig,
                     isBottomBarFloating = isBottomBarFloating,
@@ -6410,7 +6415,7 @@ fun AppNavigation(
                     audioNowPlayingHandoff = audioNowPlayingHandoff,
                     audioNowPlayingBarOpensAudioMode = audioNowPlayingBarOpensAudioMode,
                     isBottomBarBlurEnabled = isBottomBarBlurEnabled,
-                    mainHazeState = mainHazeState,
+                    mainHazeState = dockHazeState,
                     liquidGlassRenderConfig = liquidGlassRenderConfig,
                     onNavigateToSystemCardWindowOrPush = { key, useRecorded ->
                         navigateToSystemCardWindowOrPush(key, useRecordedCardSource = useRecorded)
@@ -7676,7 +7681,10 @@ private class AppNavigationBottomBarBackdropState(
     val bulletinBlurAllowed: Boolean,
     val recordBottomBarBackdrop: Boolean,
     val bottomBarBackdropSource: com.android.purebilibili.core.ui.blur.ChromeBackdropSource?,
-    val bottomBarBackdrop: top.yukonga.miuix.kmp.blur.Backdrop?,
+    val dockBackdrop: top.yukonga.miuix.kmp.blur.Backdrop?,
+    val floatingChromeBackdrop: top.yukonga.miuix.kmp.blur.Backdrop?,
+    val sharedHomeHaze: dev.chrisbanes.haze.HazeState?,
+    val attachMainHazeSource: Boolean,
     val componentMotionEnabled: Boolean,
 )
 
@@ -7698,6 +7706,10 @@ private fun rememberAppNavigationBottomBarBackdropState(
     dockHostsAudioBar: Boolean,
     showAudioNowPlayingIndependent: Boolean,
     floatingBackdropDemand: com.android.purebilibili.core.ui.blur.FloatingChromeBackdropDemand,
+    useSideNavigation: Boolean,
+    hasMainHazeState: Boolean,
+    homeDockFeed: com.android.purebilibili.feature.home.HomeDockFeed,
+    canBorrowHomeDockBackdrop: Boolean,
     cardTransitionEnabled: Boolean,
     sharedVideoCardTransitionEnabled: Boolean,
     systemReduceMotion: Boolean,
@@ -7722,7 +7734,7 @@ private fun rememberAppNavigationBottomBarBackdropState(
         (!driveBottomBarByProgress || sharedNowPlayingTransitionVisible || bottomBarHasCardReveal) &&
         (bottomBarVisibilityState.currentState || bottomBarVisibilityState.targetState ||
             !bottomBarVisibilityState.isIdle)
-    val recordBottomBarBackdrop = com.android.purebilibili.core.ui.transition.shouldRecordVideoCardFloatingBackdrop(
+    val rawRecordBottomBarBackdrop = com.android.purebilibili.core.ui.transition.shouldRecordVideoCardFloatingBackdrop(
         liquidGlassEnabled = navigationGlassEnabled,
         isVideoDetailDestination = isVideoDetailDestination,
         exposure = videoCardChromeExposure,
@@ -7738,6 +7750,38 @@ private fun rememberAppNavigationBottomBarBackdropState(
         hasAudioBarConsumer = !dockHostsAudioBar && showAudioNowPlayingIndependent &&
             (nowPlayingGlassEnabled || isBottomBarBlurEnabled),
         hasFloatingConsumer = floatingBackdropDemand.isRequired,
+    )
+    val dockRequestsHomeBackdrop = canBorrowHomeDockBackdrop && rawRecordBottomBarBackdrop
+    val sharedFeed = if (dockRequestsHomeBackdrop) {
+        homeDockFeed.source?.takeIf { it.isReady }
+    } else null
+    val recordBottomBarBackdrop = rawRecordBottomBarBackdrop && sharedFeed == null
+    val dockRequestsHomeHaze = com.android.purebilibili.feature.home.shouldReuseHomeDockHaze(
+        canReuseHomeDockBackdrop = canBorrowHomeDockBackdrop,
+        navigationBackdropCaptureEnabled = navigationBackdropCaptureEnabled,
+        isBottomBarBlurEnabled = isBottomBarBlurEnabled,
+        hasDockHazeConsumer = hasBottomBarBackdropConsumer || showAudioNowPlayingIndependent,
+        useSideNavigation = useSideNavigation,
+    )
+    val sharedHomeHaze = if (dockRequestsHomeHaze) homeDockFeed.hazeState else null
+    androidx.compose.runtime.SideEffect {
+        if (homeDockFeed.dockRequestsBackdrop != dockRequestsHomeBackdrop) {
+            homeDockFeed.dockRequestsBackdrop = dockRequestsHomeBackdrop
+        }
+        if (homeDockFeed.dockRequestsHaze != dockRequestsHomeHaze) {
+            homeDockFeed.dockRequestsHaze = dockRequestsHomeHaze
+        }
+    }
+    val attachMainHazeSource = com.android.purebilibili.feature.home.shouldAttachNavigationMainHazeSource(
+        navigationBackdropCaptureEnabled = navigationBackdropCaptureEnabled,
+        isBottomBarBlurEnabled = isBottomBarBlurEnabled,
+        hasMainHazeState = hasMainHazeState,
+        navigationWindowVisible = navigationWindowVisible,
+        isVideoDetailDestination = isVideoDetailDestination,
+        recordBottomBarBackdrop = rawRecordBottomBarBackdrop,
+        hasMainHazeConsumer = useSideNavigation || hasBottomBarBackdropConsumer ||
+            showAudioNowPlayingIndependent || floatingBackdropDemand.isRequired,
+        reusingHomeHaze = sharedHomeHaze != null,
     )
     val rasterizeNavigationBackdrop =
         com.android.purebilibili.core.ui.transition.shouldRasterizeVideoCardChromeBackdrop(
@@ -7755,7 +7799,8 @@ private fun rememberAppNavigationBottomBarBackdropState(
             rasterizeContent = rasterizeNavigationBackdrop,
         )
     } else null
-    val bottomBarBackdrop = bottomBarBackdropSource?.backdrop
+    val outerBackdrop = bottomBarBackdropSource?.backdrop
+    val dockBackdrop = sharedFeed?.backdrop ?: outerBackdrop
     val componentMotionEnabled = com.android.purebilibili.core.ui.resolveComponentMotionEnabled(
         entranceEnabled = com.android.purebilibili.core.ui.LocalAppThemeConfig.current.uiEntranceAnimationEnabled,
         cardEntranceEnabled = cardAnimationEnabled,
@@ -7768,7 +7813,10 @@ private fun rememberAppNavigationBottomBarBackdropState(
         bulletinBlurAllowed = bulletinBlurAllowed,
         recordBottomBarBackdrop = recordBottomBarBackdrop,
         bottomBarBackdropSource = bottomBarBackdropSource,
-        bottomBarBackdrop = bottomBarBackdrop,
+        dockBackdrop = dockBackdrop,
+        floatingChromeBackdrop = outerBackdrop,
+        sharedHomeHaze = sharedHomeHaze,
+        attachMainHazeSource = attachMainHazeSource,
         componentMotionEnabled = componentMotionEnabled,
     )
 }
@@ -7957,4 +8005,44 @@ private fun AppUpdateHighlightsBridge(
         onAnnualReport = onAnnualReport,
         allowAutomatic = allowAutomaticBase && !mainBottomPagerState.isNavigating,
     )
+}
+
+/** Only the first preference emission can defer a back commit. Never pop a replacement room. */
+@Composable
+private fun rememberLiveRoomExit(
+    context: Context,
+    manager: MiniPlayerManager?,
+    currentRoom: () -> BiliPaiNavKey.Live?,
+    pop: () -> Unit,
+): (BiliPaiNavKey.Live) -> Unit {
+    val preference = remember(context) { SettingsManager.getLiveAutoMiniPlayerEnabled(context) }
+        .collectAsStateWithLifecycle(initialValue = null)
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val latestRoom = androidx.compose.runtime.rememberUpdatedState(currentRoom)
+    val latestPop = androidx.compose.runtime.rememberUpdatedState(pop)
+    val latestManager = androidx.compose.runtime.rememberUpdatedState(manager)
+    return remember(scope, preference) {
+        var pending: kotlinx.coroutines.Job? = null
+        val commit: (BiliPaiNavKey.Live, Boolean) -> Unit = { room, enabled ->
+            if (latestRoom.value() === room) {
+                val owner = latestManager.value
+                val roomId = room.roomId.toLongOrNull() ?: 0L
+                val retained = owner?.prepareLiveMiniPlayerOnExit(roomId, enabled) == true
+                if (!retained && owner?.isLiveMode == true && owner.currentRoomId == roomId) {
+                    owner.markLeavingByNavigation(forceStop = true)
+                }
+                latestPop.value()
+            }
+        }
+        val exit: (BiliPaiNavKey.Live) -> Unit = { room ->
+            pending?.cancel()
+            val enabled = preference.value
+            if (enabled != null) commit(room, enabled)
+            else pending = scope.launch {
+                val loaded = androidx.compose.runtime.snapshotFlow { preference.value }.first { it != null }
+                if (loaded != null) commit(room, loaded)
+            }
+        }
+        exit
+    }
 }
