@@ -5089,7 +5089,7 @@ private fun SpaceHomeVideoCard(
     progressState: VideoProgressDisplayState,
     badgeLabel: String? = null,
     isLocateHighlight: Boolean = false,
-    coverAspectRatio: Float = com.android.purebilibili.core.ui.videoCardCoverAspectRatio(),
+    coverAspectRatio: Float = com.android.purebilibili.core.ui.nonGridVideoCardCoverAspectRatio(),
     onClick: () -> Unit,
     sharedTransitionKey: String? = null,
     sharedTransitionScope: SharedTransitionScope? = null,
@@ -5879,7 +5879,7 @@ private fun SpaceArchiveListItemRow(
                 model = stationaryCoverRequest,
                 contentDescription = null,
                 contentScale = com.android.purebilibili.feature.home.resolveHomeFeedCoverContentScale(
-                    com.android.purebilibili.core.ui.videoCardCoverAspectRatio()
+                    com.android.purebilibili.core.ui.nonGridVideoCardCoverAspectRatio()
                 ),
                 modifier = Modifier.fillMaxSize()
             )
@@ -7092,32 +7092,13 @@ private fun SpaceSectionEmptyState(
     title: String,
     subtitle: String
 ) {
-    val horizontal = if (isMiuixNonGlassEnabled()) AppSpacingTokens.ExtraLarge else 24.dp
-    val vertical = if (isMiuixNonGlassEnabled()) {
-        AppSpacingTokens.DoubleExtraLarge + AppSpacingTokens.Large
-    } else {
-        42.dp
-    }
-    val titleGap = if (isMiuixNonGlassEnabled()) AppSpacingTokens.Small else 8.dp
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = horizontal, vertical = vertical),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        AppText(
-            text = title,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = AppContentColors.secondaryText()
-        )
-        Spacer(modifier = Modifier.height(titleGap))
-        AppText(
-            text = subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            textAlign = TextAlign.Center,
-            color = AppContentColors.secondaryText()
-        )
-    }
+    com.android.purebilibili.core.ui.components.AppEmptyState(
+        title = title,
+        message = subtitle.takeIf { it.isNotBlank() },
+        presentation = com.android.purebilibili.core.ui.components.AppContentStatePresentation.INLINE,
+        showIcon = false,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable
@@ -7125,29 +7106,16 @@ private fun SpaceErrorSection(
     message: String,
     onRetry: () -> Unit
 ) {
-    val horizontal = if (isMiuixNonGlassEnabled()) AppSpacingTokens.ExtraLarge else 24.dp
-    val vertical = if (isMiuixNonGlassEnabled()) {
-        AppSpacingTokens.DoubleExtraLarge + AppSpacingTokens.Large
-    } else {
-        42.dp
-    }
-    val actionGap = if (isMiuixNonGlassEnabled()) AppSpacingTokens.Medium else 12.dp
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = horizontal, vertical = vertical),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        AppText(
-            text = message,
-            style = MaterialTheme.typography.bodyLarge,
-            color = AppContentColors.secondaryText()
-        )
-        Spacer(modifier = Modifier.height(actionGap))
-        AppButton(onClick = onRetry) {
-            AppText(stringResource(R.string.common_retry))
-        }
-    }
+    com.android.purebilibili.core.ui.components.AppErrorState(
+        title = message,
+        presentation = com.android.purebilibili.core.ui.components.AppContentStatePresentation.INLINE,
+        primaryAction = com.android.purebilibili.core.ui.components.AppContentStateAction(
+            label = stringResource(R.string.common_retry),
+            onClick = onRetry,
+        ),
+        showIcon = false,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable
@@ -7155,22 +7123,15 @@ private fun SpaceErrorState(
     message: String,
     onRetry: () -> Unit
 ) {
-    Box(
+    com.android.purebilibili.core.ui.components.AppErrorState(
+        title = message,
+        presentation = com.android.purebilibili.core.ui.components.AppContentStatePresentation.PAGE,
+        primaryAction = com.android.purebilibili.core.ui.components.AppContentStateAction(
+            label = stringResource(R.string.common_retry),
+            onClick = onRetry,
+        ),
         modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            AppText(
-                text = message,
-                style = MaterialTheme.typography.bodyLarge,
-                color = AppContentColors.secondaryText()
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            AppButton(onClick = onRetry) {
-                AppText(stringResource(R.string.common_retry))
-            }
-        }
-    }
+    )
 }
 
 private fun handleAggregateArchiveClick(

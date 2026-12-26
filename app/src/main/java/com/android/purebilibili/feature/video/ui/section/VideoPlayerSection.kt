@@ -3547,9 +3547,11 @@ private fun rememberVideoPlayerRevealAndSurfaceState(
     )
     val useTextureSurface = shouldUsePlayerPageTexture(
         hdr = requiresHdrSurface,
-        // 平板分栏和同窗全屏共用同一纹理输出，避免独立 SurfaceView 留在旧分栏位置。
-        inWindowFullscreenHost = !shouldUseAnime4kPipeline &&
-            LocalLargeScreenInWindowFullscreenMotion.current != null,
+        // 平板分栏与竖屏同窗全屏共用同一纹理输出，避免独立 SurfaceView 留在旧位置或进出闪烁。
+        inWindowFullscreenHost = !shouldUseAnime4kPipeline && (
+            LocalLargeScreenInWindowFullscreenMotion.current != null ||
+                com.android.purebilibili.feature.video.screen.LocalPortraitInWindowFullscreenMotion.current != null
+            ),
         glassSupported = pageGlassSupported,
         existingTextureRequest = shouldUseTextureSurfaceForFlip(
             isFlippedHorizontal = effectiveFlippedHorizontal,
@@ -6389,6 +6391,7 @@ internal fun VideoPlayerNativeOutput(
     outputHandoffFrameState: MutableState<ImageBitmap?>,
     measuredPlayerViewportSize: MutableState<IntSize>,
     useTextureSurface: Boolean,
+    surfaceRebuildKey: Any? = null,
     isFullscreen: Boolean,
     isPortraitFullscreen: Boolean,
     shouldBindDirectPlayerView: Boolean,
@@ -6404,9 +6407,12 @@ internal fun VideoPlayerNativeOutput(
     keepCoverForManualStart: Boolean,
     modifier: Modifier,
 ) {
+    @Suppress("UNUSED_VARIABLE")
+    val ignoredSurfaceRebuildKey = surfaceRebuildKey
     var playerViewRef by playerViewState
     var hasCurrentOutputFrame by hasCurrentOutputFrameState
     var outputHandoffFrame by outputHandoffFrameState
+    val portraitHandoff = LocalPortraitTransitionHandoff.current
     AndroidView(
         factory = { ctx ->
             hasCurrentOutputFrame = false
@@ -6431,6 +6437,9 @@ internal fun VideoPlayerNativeOutput(
             // 在绑定可能立刻派发首帧的小窗播放器前，先注册持久监听。
             playerState.attachPlayerListeners()
             playerViewRef = playerView
+            if (!isPortraitFullscreen && shouldBindDirectPlayerView) {
+                portraitHandoff?.activePlayerView = playerView
+            }
             if (isPortraitFullscreen) hasCurrentOutputFrame = false
             playerView.player = if (shouldBindDirectPlayerView) playerState.player else null
             playerView.setKeepContentOnPlayerReset(
@@ -6489,6 +6498,9 @@ internal fun VideoPlayerNativeOutput(
         },
         onRelease = { view ->
             cancelPlayerViewViewportRefresh(view)
+            if (portraitHandoff?.activePlayerView === view) {
+                portraitHandoff.activePlayerView = null
+            }
             view.player = null
             if (playerViewRef === view) playerViewRef = null
         },

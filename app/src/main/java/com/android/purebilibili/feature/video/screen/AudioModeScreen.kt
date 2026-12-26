@@ -269,6 +269,7 @@ fun AudioModeScreen(
     supplementViewModel: com.android.purebilibili.feature.video.viewmodel.VideoSupplementViewModel =
         androidx.lifecycle.viewmodel.compose.viewModel(),
     onBack: () -> Unit,
+    onMinimizeToBar: (() -> Unit)? = null,
     onVideoModeClick: (String, Long) -> Unit,
     onUserClick: (Long) -> Unit = {},
     onOpenBilibiliLink: ((String) -> Unit)? = null,
@@ -459,6 +460,7 @@ fun AudioModeScreen(
             audioModePlayer.removeAnalyticsListener(playbackDiagnostics)
         }
     }
+    AudioModeAudioEffectEffect(context = context, player = player)
     DisposableEffect(player, musicPlayerUiStyle, podcastVideoPreviewEnabled) {
         val audioModePlayer = player ?: return@DisposableEffect onDispose {}
         val style = musicPlayerUiStyle ?: return@DisposableEffect onDispose {}
@@ -516,6 +518,7 @@ fun AudioModeScreen(
         successState = displayState,
         player = player,
         onBack = onBack,
+        onMinimizeToBar = onMinimizeToBar,
         onVideoModeClick = onVideoModeClick,
         isInPipMode = isInPipMode,
         showPipButton = shouldShowAudioModePipButton(Build.VERSION.SDK_INT),
@@ -725,3 +728,56 @@ internal fun shouldEnablePodcastVideoTrack(
     uiStyle: SettingsManager.MusicPlayerUiStyle,
     podcastVideoPreviewEnabled: Boolean,
 ): Boolean = uiStyle == SettingsManager.MusicPlayerUiStyle.PODCAST && podcastVideoPreviewEnabled
+
+@Composable
+private fun AudioModeAudioEffectEffect(
+    context: android.content.Context,
+    player: ExoPlayer?,
+) {
+    if (player == null) return
+    val audioOutputDevice by remember(context) {
+        com.android.purebilibili.core.player.audio.AudioOutputRouteMonitor.observe(context)
+    }.collectAsStateWithLifecycle(
+        initialValue = remember(context) {
+            com.android.purebilibili.core.player.audio.AudioOutputRouteMonitor.current()
+        }
+    )
+    val amplification by remember(context) {
+        com.android.purebilibili.core.store.player.PiliPlayerMenuStore.amplification(context)
+    }.collectAsStateWithLifecycle(initialValue = 1f)
+    val deviceProfileKey = remember(audioOutputDevice) { audioOutputDevice.profileStorageKey() }
+    val audioEffectPreset = androidx.compose.runtime.key(audioOutputDevice) {
+        remember(context, deviceProfileKey) {
+            com.android.purebilibili.core.store.player.PiliPlayerMenuStore
+                .audioEffectPresetForRoute(context, deviceProfileKey)
+        }.collectAsStateWithLifecycle(
+            initialValue = com.android.purebilibili.core.player.audio.PlayerAudioEffectPreset.OFF,
+        ).value
+    }
+    var activeAudioSessionId by remember(player) {
+        androidx.compose.runtime.mutableIntStateOf(player.audioSessionId)
+    }
+    val audioEffectController = remember(player) {
+        com.android.purebilibili.core.player.audio.PlayerAudioEffectController()
+    }
+    DisposableEffect(player, audioEffectController) {
+        val listener = object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                activeAudioSessionId = audioSessionId
+            }
+        }
+        player.addListener(listener)
+        activeAudioSessionId = player.audioSessionId
+        onDispose {
+            player.removeListener(listener)
+            audioEffectController.release()
+        }
+    }
+    LaunchedEffect(audioEffectController, activeAudioSessionId, amplification, audioEffectPreset) {
+        audioEffectController.bindOrUpdate(
+            sessionId = activeAudioSessionId,
+            preset = audioEffectPreset,
+            amplification = amplification,
+        )
+    }
+}

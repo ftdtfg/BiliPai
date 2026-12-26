@@ -23,7 +23,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.layout
@@ -306,6 +306,7 @@ import com.android.purebilibili.navigation3.hasReturningDetailDestination
 import com.android.purebilibili.navigation3.resolveReturnSessionReconciliationAction
 import com.android.purebilibili.navigation3.legacyRouteToBiliPaiNavKey
 import com.android.purebilibili.navigation3.popBiliPaiNavKey
+import com.android.purebilibili.navigation3.popAudioModeToNowPlayingBackStack
 import com.android.purebilibili.navigation3.popBiliPaiNavKeyToRoot
 import com.android.purebilibili.navigation3.pushBiliPaiNavKey
 import com.android.purebilibili.navigation3.continueArticleReading
@@ -522,35 +523,41 @@ fun AppNavigation(
         )
     val homeTopTabSettings = resolvedHomeTopTabSettings ?: return
     val homeSettings = resolvedHomeSettings ?: return
-    val effectiveHomeSettings = remember(homeSettings) {
-        resolveEffectiveHomeSettings(
+    val uiSkinState by rememberUiSkinState(context)
+    val skinAwareHomeSettings = remember(homeSettings, uiSkinState) {
+        com.android.purebilibili.core.plugin.skin.resolveUiSkinHomeSettings(
             homeSettings = homeSettings,
+            uiSkinState = uiSkinState,
+        )
+    }
+    val effectiveHomeSettings = remember(skinAwareHomeSettings) {
+        resolveEffectiveHomeSettings(
+            homeSettings = skinAwareHomeSettings,
         )
     }
     val liquidGlassRenderConfig = remember(
-        homeSettings.liquidGlassProgress,
-        homeSettings.liquidGlassAdvancedSettings,
-        homeSettings.liquidGlassReadabilityMode,
-        homeSettings.bottomBarLiquidGlassPreset,
-        homeSettings.navigationIconCrossScaleEnabled,
+        skinAwareHomeSettings.liquidGlassProgress,
+        skinAwareHomeSettings.liquidGlassAdvancedSettings,
+        skinAwareHomeSettings.liquidGlassReadabilityMode,
+        skinAwareHomeSettings.bottomBarLiquidGlassPreset,
+        skinAwareHomeSettings.navigationIconCrossScaleEnabled,
     ) {
         LiquidGlassRenderConfig(
             tuning = resolveLiquidGlassTuning(
-                progress = homeSettings.liquidGlassProgress,
-                advancedSettings = homeSettings.liquidGlassAdvancedSettings,
-                readabilityMode = homeSettings.liquidGlassReadabilityMode,
+                progress = skinAwareHomeSettings.liquidGlassProgress,
+                advancedSettings = skinAwareHomeSettings.liquidGlassAdvancedSettings,
+                readabilityMode = skinAwareHomeSettings.liquidGlassReadabilityMode,
             ),
-            preset = homeSettings.bottomBarLiquidGlassPreset,
-            navigationIconCrossScaleEnabled = homeSettings.navigationIconCrossScaleEnabled,
+            preset = skinAwareHomeSettings.bottomBarLiquidGlassPreset,
+            navigationIconCrossScaleEnabled = skinAwareHomeSettings.navigationIconCrossScaleEnabled,
         )
     }
-    val uiSkinState by rememberUiSkinState(context)
     val bottomBarUiSkinDecoration = rememberBottomBarUiSkinDecoration(uiSkinState)
     val homeUiSkinDecoration = rememberHomeUiSkinDecoration(uiSkinState)
     val dynamicPublishSkinDecoration = rememberDynamicPublishSkinDecoration(uiSkinState)
-    val appearance = remember(homeSettings) {
+    val appearance = remember(skinAwareHomeSettings) {
         resolveAppNavigationAppearance(
-            homeSettings = homeSettings,
+            homeSettings = skinAwareHomeSettings,
         )
     }
     // 仅在系统窗口接手时播放卡片转场，其余入口沿用普通页面转场。
@@ -1612,8 +1619,8 @@ fun AppNavigation(
         // 页面只捕获下面的 State 容器，导航事件触发时才读取最新实现。
         // 不把当前路由、返回会话和认证状态展开到每个页面的点击 lambda 捕获中；
         // 导航状态变化不会仅因事件回调换实例就使保留页面失去跳过重组的机会。
-        val latestPushNavigation3Key = rememberUpdatedState(::pushNavigation3KeyImpl)
-        val latestPushNavigation3WithSource = rememberUpdatedState(::pushNavigation3KeyWithSourceImpl)
+        val latestPushNavigation3Key = rememberLatestNavigationCallback(::pushNavigation3KeyImpl)
+        val latestPushNavigation3WithSource = rememberLatestNavigationCallback(::pushNavigation3KeyWithSourceImpl)
         fun createSystemNowPlayingReturnHost(): SystemNowPlayingReturnHost? {
             if (hostActivity !is com.android.purebilibili.MainActivity) return null
             val motion = miniPlayerMotion ?: return null
@@ -1766,7 +1773,7 @@ fun AppNavigation(
             )
             return true
         }
-        val latestNavigateWithRecordedCardSource = rememberUpdatedState(::navigateWithRecordedCardSource)
+        val latestNavigateWithRecordedCardSource = rememberLatestNavigationCallback(::navigateWithRecordedCardSource)
         fun pushNavigation3Key(key: BiliPaiNavKey, beforeNavigation: (() -> Unit)? = null) {
             val push: (VideoCardSourceAnchor?) -> Unit = { sharedSource ->
                 latestPushNavigation3WithSource.value(key, beforeNavigation, sharedSource, key.isPlaybackWindowKey())
@@ -1856,7 +1863,7 @@ fun AppNavigation(
             )
             if (beforeNavigation != null || preferBottomPager || !latestNavigateWithRecordedCardSource.value(key, openInApp)) openInApp(null)
         }
-        val latestPushNavigation3Target = rememberUpdatedState(::pushNavigation3TargetImpl)
+        val latestPushNavigation3Target = rememberLatestNavigationCallback(::pushNavigation3TargetImpl)
         fun pushNavigation3Target(key: BiliPaiNavKey, beforeNavigation: (() -> Unit)? = null) {
             latestPushNavigation3Target.value(key, beforeNavigation)
         }
@@ -1924,7 +1931,7 @@ fun AppNavigation(
                 },
             )
         }
-        val latestOpenHomeTopAction = rememberUpdatedState(::openHomeTopActionImpl)
+        val latestOpenHomeTopAction = rememberLatestNavigationCallback(::openHomeTopActionImpl)
         fun openFavoritePgc(channel: BangumiChannel) {
             pushNavigation3Key(
                 BiliPaiNavKey.FavoritePgc(cinema = channel == BangumiChannel.CINEMA),
@@ -2364,7 +2371,7 @@ fun AppNavigation(
                 onNavigationCommitted = onNavigationCommitted,
             )
         }
-        val latestNavigateToVideo = rememberUpdatedState(::navigateToVideoInNavigation3Impl)
+        val latestNavigateToVideo = rememberLatestNavigationCallback(::navigateToVideoInNavigation3Impl)
         fun navigateToVideoInNavigation3(
             bvid: String,
             cid: Long = 0L,
@@ -2429,7 +2436,7 @@ fun AppNavigation(
                 null -> Unit
             }
         }
-        val latestNavigateToHomeVideo = rememberUpdatedState(::navigateToHomeVideoInNavigation3Impl)
+        val latestNavigateToHomeVideo = rememberLatestNavigationCallback(::navigateToHomeVideoInNavigation3Impl)
         fun navigateToHomeVideoInNavigation3(
             request: HomeVideoClickRequest,
             onNavigationCommitted: (() -> Unit)? = null,
@@ -2848,7 +2855,7 @@ fun AppNavigation(
                 openBilibiliLinkInNavigation3(rawLink)
             }
         }
-        val latestOpenDynamicContentLink = rememberUpdatedState(::openDynamicContentLinkInNavigation3Impl)
+        val latestOpenDynamicContentLink = rememberLatestNavigationCallback(::openDynamicContentLinkInNavigation3Impl)
         fun openDynamicContentLinkInNavigation3(rawLink: String) {
             latestOpenDynamicContentLink.value(rawLink)
         }
@@ -3051,21 +3058,6 @@ fun AppNavigation(
             scrollOffsetState = scrollOffsetState,
             homeFeedScrollInProgressState = homeFeedScrollInProgressState,
         ) {
-            AppUpdateHighlightsBridge(
-                mainBottomPagerState = mainBottomPagerState,
-                allowAutomaticBase = !entryDialogsBlocked &&
-                    com.android.purebilibili.feature.settings.highlights.isHomeRouteForAutomaticHighlights(
-                        isMainHostTop = currentNavigation3Key == BiliPaiNavKey.MainHost,
-                        isHomeBottomTab = currentBottomNavItem == BottomNavItem.HOME,
-                        currentRoute = currentRoute,
-                        homeRoute = ScreenRoutes.Home.route,
-                    ) &&
-                    !foregroundSettling && !deferGlobalWallpaperPalette &&
-                    !isInPipMode && miniPlayerManager?.isPlaying != true &&
-                    miniPlayerManager?.isMiniMode != true &&
-                    !hasPendingExternalNavigation,
-                onAnnualReport = { report -> navigateToSystemCardWindowOrPush(report) },
-            )
             fun markNavigation3VideoReturnBeforeBackAction(targetKey: BiliPaiNavKey?) {
                 val fromRoute = navigation3BackStack.lastOrNull()?.toLegacyRoute()
                 val targetRoute = targetKey?.toLegacyRoute()
@@ -5367,11 +5359,33 @@ fun AppNavigation(
                         com.android.purebilibili.feature.video.screen.AudioModeScreen(
                             viewModel = viewModel,
                             onBack = { performSystemBackAction() },
-                            onVideoModeClick = { currentBvid, currentCid ->
+                            onMinimizeToBar = {
+                                miniPlayerManager?.exitMiniMode(animate = false)
+                                isBottomBarVisible = true
                                 replaceNavigation3BackStack(
-                                    popBiliPaiNavKey(navigation3BackStack)
+                                    popAudioModeToNowPlayingBackStack(navigation3BackStack)
                                 )
-                                navigateToVideoInNavigation3(currentBvid, currentCid, "")
+                            },
+                            onVideoModeClick = { currentBvid, currentCid ->
+                                val shouldOpenDifferentVideo = shouldNavigateAudioModeBackToCurrentVideo(
+                                    previousVideoBvid = previousVideoKey?.bvid,
+                                    currentVideoBvid = currentBvid,
+                                )
+                                if (!shouldOpenDifferentVideo && previousVideoKey != null) {
+                                    performSystemBackAction()
+                                } else {
+                                    val keepFullscreen = context.resources.configuration.orientation ==
+                                        android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                                    replaceNavigation3BackStack(
+                                        popBiliPaiNavKey(navigation3BackStack)
+                                    )
+                                    navigateToVideoInNavigation3(
+                                        bvid = currentBvid,
+                                        cid = currentCid,
+                                        coverUrl = "",
+                                        fullscreen = keepFullscreen,
+                                    )
+                                }
                             },
                             onUserClick = { mid ->
                                 if (mid > 0L) pushNavigation3Target(BiliPaiNavKey.Space(mid))
@@ -5743,7 +5757,7 @@ fun AppNavigation(
                                     bottomBarVisibilityMode != SettingsManager.BottomBarVisibilityMode.ALWAYS_HIDDEN
                             }
                             val mainHostBottomBarContentPadding = rememberAppBottomBarContentPadding(
-                                navigationBarsBottom = WindowInsets.navigationBarsIgnoringVisibility
+                                navigationBarsBottom = WindowInsets.navigationBars
                                     .asPaddingValues()
                                     .calculateBottomPadding(),
                                 reserveBottomBar = mainHostBottomBarVisible,
@@ -5896,6 +5910,7 @@ fun AppNavigation(
                         BiliPaiNavEntryContentRole.APPEARANCE_SETTINGS,
                         BiliPaiNavEntryContentRole.HOME_SETTINGS,
                         BiliPaiNavEntryContentRole.ICON_SETTINGS,
+                        BiliPaiNavEntryContentRole.THEME_SKINS,
                         BiliPaiNavEntryContentRole.ANIMATION_SETTINGS,
                         BiliPaiNavEntryContentRole.PLAYBACK_SETTINGS,
                         BiliPaiNavEntryContentRole.PERMISSION_SETTINGS,
@@ -6205,6 +6220,22 @@ fun AppNavigation(
                 }
                 } // global companion layout
                 }
+                // 必须画在内容之上：挂在内容之前会被首页不透明内容整块盖住，只在侧栏下方的透明缝隙露出。
+                AppUpdateHighlightsBridge(
+                    mainBottomPagerState = mainBottomPagerState,
+                    allowAutomaticBase = !entryDialogsBlocked &&
+                        com.android.purebilibili.feature.settings.highlights.isHomeRouteForAutomaticHighlights(
+                            isMainHostTop = currentNavigation3Key == BiliPaiNavKey.MainHost,
+                            isHomeBottomTab = currentBottomNavItem == BottomNavItem.HOME,
+                            currentRoute = currentRoute,
+                            homeRoute = ScreenRoutes.Home.route,
+                        ) &&
+                        !foregroundSettling && !deferGlobalWallpaperPalette &&
+                        !isInPipMode && miniPlayerManager?.isPlaying != true &&
+                        miniPlayerManager?.isMiniMode != true &&
+                        !hasPendingExternalNavigation,
+                    onAnnualReport = { report -> navigateToSystemCardWindowOrPush(report) },
+                )
             } // End of Content Box
             if (isRightSidebar) {
                 renderSideBar()
@@ -6416,6 +6447,7 @@ fun AppNavigation(
                     !entryDialogsBlocked && currentNavigation3Key != BiliPaiNavKey.ProcessMemory,
                 onOpenProcessMemoryDetails = { pushNavigation3Key(BiliPaiNavKey.ProcessMemory) },
             )
+            com.android.purebilibili.feature.video.ui.components.SleepTimerFinishedDialogHost(miniPlayerManager = miniPlayerManager)
         } // End of Main Box
         }
             } // Same-window glass menus
@@ -7419,10 +7451,13 @@ private fun rememberAppNavigationAudioAndDockState(
             } == true
         )
     val sharedNowPlayingOwnerOnBottomBar = activeSharedNowPlayingOrigin?.owner == BiliPaiNavKey.MainHost
+    // 侧栏模式没有底栏：听视频/卡片转场不得临时挂载或揭示底栏。
+    val dockTransitionRevealAllowed = !useSideNavigation
     val finalBottomBarVisible = feedPaneVisible &&
         (
             (showBottomBar && (driveBottomBarByProgress || videoCardSourceChromeVisible)) ||
-                (sharedNowPlayingTransitionVisible && (sourceIsBottomBarDestination || sharedNowPlayingOwnerOnBottomBar))
+                (dockTransitionRevealAllowed && sharedNowPlayingTransitionVisible &&
+                    (sourceIsBottomBarDestination || sharedNowPlayingOwnerOnBottomBar))
             ) &&
         resolveBottomBarVisibleForMode(
             mode = bottomBarVisibilityMode,
@@ -7447,8 +7482,7 @@ private fun rememberAppNavigationAudioAndDockState(
             bottomBarVisibilityMode != SettingsManager.BottomBarVisibilityMode.ALWAYS_HIDDEN &&
             (
                 bottomBarMountGate ||
-                    driveBottomBarByProgress ||
-                    sharedNowPlayingTransitionVisible ||
+                    (dockTransitionRevealAllowed && (driveBottomBarByProgress || sharedNowPlayingTransitionVisible)) ||
                     bottomBarVisibilityState.currentState ||
                     bottomBarVisibilityState.targetState
             )
@@ -7458,7 +7492,7 @@ private fun rememberAppNavigationAudioAndDockState(
         !driveBottomBarByProgress &&
         (bottomBarVisibilityState.currentState || bottomBarVisibilityState.targetState)
     val bottomBarContentPadding = rememberAppBottomBarContentPadding(
-        navigationBarsBottom = WindowInsets.navigationBarsIgnoringVisibility
+        navigationBarsBottom = WindowInsets.navigationBars
             .asPaddingValues()
             .calculateBottomPadding(),
         reserveBottomBar = bottomBarReservesSpace && !useSideNavigation,

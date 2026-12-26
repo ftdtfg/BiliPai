@@ -2054,12 +2054,16 @@ internal fun VideoDetailScreenStateHolder(
     val portraitExitFrame = remember(currentBvid, playbackTargetCid) {
         com.android.purebilibili.feature.video.ui.section.PortraitExitFrame(portraitExitScope)
     }
+    val portraitTransitionHandoff = com.android.purebilibili.feature.video.ui.section
+        .rememberPortraitTransitionHandoffState()
+    val portraitFullscreenGeometry = remember(currentBvid) { PortraitInWindowFullscreenGeometry() }
     // 详情页内容共享这些状态对象，Compose 生成的内容方法只捕获对象，
     // 避免把每个设置、播放器句柄和转场字段展开为独立的 DEX 参数。
     androidx.compose.runtime.CompositionLocalProvider(
         com.android.purebilibili.core.ui.LocalVisualWorkAllowed provides
             (com.android.purebilibili.core.ui.LocalVisualWorkAllowed.current && relatedParentUiSnapshot?.pausedForCollapse == null),
         com.android.purebilibili.feature.video.ui.section.LocalPortraitExitFrame provides portraitExitFrame,
+        com.android.purebilibili.feature.video.ui.section.LocalPortraitTransitionHandoff provides portraitTransitionHandoff,
         com.android.purebilibili.feature.video.ui.components.LocalRelatedVideoNavigationAllowed provides relatedVideoNavigationAllowedProvider,
         com.android.purebilibili.feature.video.ui.components.LocalFavoriteFolderMenuAnchor provides favoriteFolderMenuAnchor,
         com.android.purebilibili.feature.share.LocalReplyShareContext provides replyShareContext,
@@ -2364,6 +2368,22 @@ internal fun VideoDetailScreenStateHolder(
     // 📱 [优化] 综合合并路由初值、API 信息与 PlayerState 维度，确保第 0 帧即可识别竖屏
     val isVerticalFromPlayer by playerState.isVerticalVideo.collectAsStateWithLifecycle()
     val isVerticalVideo = knownVerticalVideo ?: isVerticalFromPlayer
+    val usesPortraitInWindowFullscreenHost = shouldEnablePortraitInWindowFullscreenHost(
+        portraitExperienceEnabled = shouldEnablePortraitExperience(),
+        useTabletLayout = useTabletLayout,
+        useSharedPortraitPlayer = useSharedPortraitPlayer,
+        isInPipMode = isPipMode,
+        isLandscapeFullscreen = isFullscreenMode,
+    )
+    val portraitInWindowFullscreenMotion = rememberPortraitInWindowFullscreenMotionState(
+        enabled = usesPortraitInWindowFullscreenHost && isVerticalVideo,
+        isPortraitFullscreen = isPortraitFullscreen,
+        reducedMotion = com.android.purebilibili.core.ui.LocalSystemReduceMotion.current,
+        geometry = portraitFullscreenGeometry,
+    )
+    val activePortraitInWindowFullscreenMotion = portraitInWindowFullscreenMotion.takeIf {
+        usesPortraitInWindowFullscreenHost && (isVerticalVideo || it.isMorphing)
+    }
     val continuousFullscreenTransitionEnabled = transitionEnabled &&
         isOrientationDrivenFullscreen &&
         orientationPolicyDevice &&
@@ -2539,6 +2559,7 @@ internal fun VideoDetailScreenStateHolder(
                     )
                 )
             }
+            portraitTransitionHandoff.captureFromActiveTexture(playerState.player)
             presentationState.setPortraitFullscreen(true)
         }
     }
@@ -2840,6 +2861,12 @@ internal fun VideoDetailScreenStateHolder(
     )
 
     fun exitPortraitToDetail() {
+        // TextureView 模式下同步捕获当前播放帧垫底并立即退出触发弹簧缩回；
+        // HDR / SurfaceView / Anime4K 等场景回退原有异步截帧兜底。
+        if (portraitTransitionHandoff.captureFromActiveTexture(playerState.player)) {
+            presentationState.setPortraitFullscreen(false)
+            return
+        }
         portraitExitFrame.exit(
             player = playerState.player,
             stillInPortrait = { presentationState.portraitFullscreenState.value && !presentationState.pipModeState.value },
@@ -3510,6 +3537,8 @@ internal fun VideoDetailScreenStateHolder(
                                 isPortraitFullscreen = isPortraitFullscreen,
                                 isPipMode = isPipMode,
                                 useTabletLayout = useTabletLayout,
+                                portraitFullscreenGeometry = portraitFullscreenGeometry,
+                                portraitFullscreenMotion = activePortraitInWindowFullscreenMotion,
                                 videoCardTransitionDensity = videoCardTransitionDensity,
                                 returnMediaGeometry = playerHandlesAndQueue.returnMediaGeometry,
                                 introListState = introListState,
@@ -3637,6 +3666,8 @@ internal fun VideoDetailScreenStateHolder(
             sharedPlayer = if (useSharedPortraitPlayer) playerState.player else null,
             useTextureSurfaceForNavigation = liveSurfaceCardTransitionEnabled,
             isPlayerSurfaceReady = isPlayerSurfaceReady,
+            portraitFullscreenMotion = activePortraitInWindowFullscreenMotion,
+            portraitFullscreenGeometry = portraitFullscreenGeometry,
             onExitFullscreen = {
                 hasAutoEnteredPortraitFromRoute = true
                 exitPortraitToDetail()
@@ -3907,6 +3938,7 @@ internal fun VideoDetailScreenStateHolder(
         com.android.purebilibili.feature.video.ui.components.LocalVideoDetailLoadingTitle provides
             title.takeIf { currentBvid == bvid }.orEmpty(),
         com.android.purebilibili.feature.video.ui.section.LocalUseTabletDanmakuStyle provides useTabletLayout,
+        LocalPortraitInWindowFullscreenMotion provides activePortraitInWindowFullscreenMotion,
     ) {
     VideoDetailScreenContent(
         transitionState = transitionState,
@@ -3937,7 +3969,9 @@ internal fun VideoDetailScreenStateHolder(
                 )
             }
         },
-        modifier = detailShellModifier.videoInputDiagnostics("detail_root") {
+        modifier = detailShellModifier
+            .onGloballyPositioned(portraitFullscreenGeometry::recordRoot)
+            .videoInputDiagnostics("detail_root") {
             "fullscreen=$isFullscreenMode portraitFs=$isPortraitFullscreen landscape=$isLandscape " +
                 "visible=$isVisible leaving=$useReturningVideoDetailVisualState phase=$continuousPlayerPhase " +
                 "tab=${videoContentPagerState.currentPage} introScrolling=${introListState.isScrollInProgress} " +
@@ -4216,6 +4250,7 @@ private fun VideoDetailInitialPageSwitchEffect(
     var hasAppliedInitialPageSwitch by remember(currentBvid, playbackTargetCid) { mutableStateOf(false) }
     LaunchedEffect(uiState, currentBvid, playbackTargetCid, hasAppliedInitialPageSwitch) {
         if (hasAppliedInitialPageSwitch) return@LaunchedEffect
+        if (viewModel.hasPendingPageSwitch()) return@LaunchedEffect
         val success = uiState as? VideoPlaybackUiState.Success ?: return@LaunchedEffect
         if (!viewModel.isCurrentPlaybackSnapshot(success)) return@LaunchedEffect
         if (success.info.bvid != currentBvid) return@LaunchedEffect
@@ -4247,6 +4282,7 @@ private fun VideoDetailInternalBvidSyncEffect(
     var lastSyncedTarget by remember { mutableStateOf<Pair<String, Long>?>(null) }
     LaunchedEffect(uiState, currentBvid, currentBvidCid, isPortraitFullscreen, bvid, isVisible) {
         if (!isVisible) return@LaunchedEffect
+        if (viewModel.hasPendingPageSwitch()) return@LaunchedEffect
         val success = uiState as? VideoPlaybackUiState.Success ?: return@LaunchedEffect
         if (!viewModel.isCurrentPlaybackSnapshot(success)) return@LaunchedEffect
         val managerBvid = miniPlayerManager?.currentBvid.orEmpty()
@@ -5409,14 +5445,7 @@ private fun createVideoDetailPlaybackActions(
     probeCdnCandidates = viewModel::probeCurrentCdnCandidates,
     setAudioMode = viewModel::setAudioMode,
     setSleepTimer = viewModel::setSleepTimer,
-    switchPage = { pageIndex ->
-        val successInfo = (viewModel.uiState.value as? VideoPlaybackUiState.Success)?.info
-        val targetPageCid = successInfo?.pages?.getOrNull(pageIndex)?.cid ?: 0L
-        if (successInfo != null && targetPageCid > 0L) {
-            presentationState.switchVideo(successInfo.bvid, targetPageCid)
-        }
-        viewModel.switchPage(pageIndex)
-    },
+    switchPage = viewModel::switchPage,
     jumpToLastPlayedPart = viewModel::jumpToLastPlayedPart,
     dismissPartResumeNotice = viewModel::dismissPartResumeNotice,
     openDownloadDialog = viewModel::openDownloadDialog,

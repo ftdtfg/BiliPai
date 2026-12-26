@@ -807,6 +807,8 @@ private fun ProvideCommentDisplaySettings(
             commentDisplaySettings.commentReplyPreviewVisible,
         com.android.purebilibili.core.ui.LocalCommentHideSearchKeywords provides
             commentDisplaySettings.commentHideSearchKeywords,
+        com.android.purebilibili.core.ui.LocalCommentPictureBadgeEnabled provides
+            commentDisplaySettings.commentPictureBadgeEnabled,
         content = content,
     )
 }
@@ -1014,7 +1016,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
         //  初始调用，后续会根据主题动态更新
-        enableEdgeToEdge()
+        val initialDarkTheme = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val initialSystemBarStyle = com.android.purebilibili.core.ui.resolveEdgeToEdgeSystemBarStyle(initialDarkTheme)
+        enableEdgeToEdge(
+            statusBarStyle = initialSystemBarStyle,
+            navigationBarStyle = initialSystemBarStyle,
+        )
         AppWindowSystemUiController.configureEdgeToEdgeHost(this)
         com.android.purebilibili.core.ui.adaptive.installExternalDropTarget(this) { droppedLink ->
             handleIntent(
@@ -1222,14 +1230,7 @@ class MainActivity : AppCompatActivity() {
 
             //  [新增] 根据主题动态更新状态栏/导航栏样式（两条系统栏均保持透明，
             //  只翻转图标明暗；补传 navigationBarStyle 避免回落到 enableEdgeToEdge 的默认 scrim）
-            val edgeToEdgeSystemBarStyle = if (useDarkTheme) {
-                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-            } else {
-                SystemBarStyle.light(
-                    android.graphics.Color.TRANSPARENT,
-                    android.graphics.Color.TRANSPARENT
-                )
-            }
+            val edgeToEdgeSystemBarStyle = com.android.purebilibili.core.ui.resolveEdgeToEdgeSystemBarStyle(useDarkTheme)
             val hideGlobalStatusBar by SettingsManager.getHideGlobalStatusBar(this@MainActivity)
                 .collectAsState(initial = remember { SettingsManager.getHideGlobalStatusBarSync(this@MainActivity) })
             val appOrientationPolicy by SettingsManager.getAppOrientationPolicy(this@MainActivity)
@@ -1290,6 +1291,14 @@ class MainActivity : AppCompatActivity() {
                 SettingsManager.getExternalDragShareEnabled(this@MainActivity)
             }.collectAsState(initial = false)
 
+            val uiSkinStateForTheme by com.android.purebilibili.core.plugin.skin.rememberUiSkinState(this@MainActivity)
+            val skinAccentColorHex = remember(uiSkinStateForTheme, useDarkTheme) {
+                com.android.purebilibili.core.plugin.skin.resolveUiSkinAccentColorHex(
+                    uiSkinState = uiSkinStateForTheme,
+                    darkTheme = useDarkTheme,
+                )
+            }
+
             // 6. 传入参数
             com.android.purebilibili.core.theme.ThemeSwitchSnapshotHost(
                 preferredStyle = appThemeSettings.themeSwitchTransitionStyle,
@@ -1303,11 +1312,15 @@ class MainActivity : AppCompatActivity() {
                 uiStyle = appThemeSettings.uiStyle,
                 themeMode = themeMode,
                 darkTheme = useDarkTheme,
-                dynamicColor = effectiveDynamicColor,
+                dynamicColor = if (skinAccentColorHex != null) false else effectiveDynamicColor,
                 amoledDarkTheme = useAmoledDarkTheme,
                 themeColorIndex = themeColorIndex, //  传入主题色索引
-                md3ColorSource = md3ColorSource,
-                md3CustomColorHex = md3CustomColorHex,
+                md3ColorSource = if (skinAccentColorHex != null) {
+                    com.android.purebilibili.feature.settings.Md3ColorSource.CUSTOM
+                } else {
+                    md3ColorSource
+                },
+                md3CustomColorHex = skinAccentColorHex ?: md3CustomColorHex,
                 themeRoleOverrides = themeRoleOverrides,
                 wallpaperPaletteOverrides = appThemeSettings.wallpaperPaletteOverrides,
                 seedPaletteStyle = appThemeSettings.seedPaletteStyle,
@@ -1541,6 +1554,8 @@ class MainActivity : AppCompatActivity() {
                         ) {
                             LaunchedEffect(isInPipMode, miniPlayerManager.isPlaying, miniPlayerManager.videoAspectRatio) {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPipMode) {
+                                    val audioModeAutoPipEnabled =
+                                        SettingsManager.getAudioModeAutoPipEnabledSync(this@MainActivity)
                                     val pipParams = PictureInPictureParams.Builder()
                                         .setAspectRatio(
                                             resolveSafeAndroidPipRational(
@@ -1554,6 +1569,17 @@ class MainActivity : AppCompatActivity() {
                                                 player = miniPlayerManager.player
                                             )
                                         )
+                                        .apply {
+                                            miniPlayerManager.resolvePipSourceBoundsPx()?.let(::setSourceRectHint)
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                                setAutoEnterEnabled(
+                                                    (!isInAudioModeRoute || audioModeAutoPipEnabled) &&
+                                                        miniPlayerManager.shouldEnterPip() &&
+                                                        miniPlayerManager.player?.isPlaying == true
+                                                )
+                                                setSeamlessResizeEnabled(true)
+                                            }
+                                        }
                                         .build()
                                     trySetPictureInPictureParams(pipParams)
                                 }
@@ -2806,6 +2832,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     
+    private fun isBpskinFileUri(uri: android.net.Uri): Boolean {
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme != "content" && scheme != "file") return false
+        val pathCandidate = uri.lastPathSegment ?: uri.path ?: uri.toString()
+        return pathCandidate.substringBefore('?').endsWith(".bpskin", ignoreCase = true)
+    }
+
     /**
      *  [新增] 处理 Deep Link 和分享意图
      */
@@ -2817,6 +2850,16 @@ class MainActivity : AppCompatActivity() {
         }
         if (intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_SEND) {
             cancelIntentLinkResolution()
+        }
+
+        if (intent.action == Intent.ACTION_VIEW) {
+            val viewUri = intent.data
+            if (viewUri != null && isBpskinFileUri(viewUri)) {
+                com.android.purebilibili.core.plugin.skin.UiSkinImportInbox.submit(viewUri)
+                pendingNavigationRoute = BiliPaiNavKey.ThemeSkins.routeBase
+                Logger.d(TAG, "🎨 Received .bpskin file intent: $viewUri")
+                return
+            }
         }
 
         PlaybackHandoffCodec.fromIntent(intent)?.let { payload ->
