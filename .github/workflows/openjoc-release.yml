@@ -4,9 +4,6 @@ on:
   schedule:
     # Check upstream jay3-yy/BiliPai latest stable release every 6 hours (UTC 02/08/14/20).
     - cron: '0 2,8,14,20 * * *'
-  push:
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       force_build:
@@ -44,16 +41,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-
-          # Direct push to main: skip upstream sync and build pushed commit directly.
-          if [ "${{ github.event_name }}" = "push" ]; then
-            HEAD_SHA=$(git rev-parse HEAD)
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
-            echo "target_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
-            echo "upstream_tag=" >> "$GITHUB_OUTPUT"
-            echo "Triggered by push to main ($HEAD_SHA); proceeding to build."
-            exit 0
-          fi
 
           UPSTREAM_REPO="jay3-yy/BiliPai"
           UPSTREAM_TAG=$(gh api "repos/${UPSTREAM_REPO}/releases/latest" --jq '.tag_name')
