@@ -6,7 +6,7 @@ android {
     namespace = "androidx.media3.decoder.ffmpeg"
     compileSdk {
         version = release(37) {
-            minorApiLevel = 0
+            minorApiLevel = 2
         }
     }
 
