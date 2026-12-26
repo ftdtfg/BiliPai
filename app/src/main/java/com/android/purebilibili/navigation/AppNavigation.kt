@@ -3244,8 +3244,6 @@ fun AppNavigation(
                 tuning = liquidGlassRenderConfig.tuning,
             ) {
             val imagePreviewPageMotion = remember { ImagePreviewPageMotion() }
-            // 听视频小横条与导航详情必须处于同一 SharedTransitionLayout 才能共享轮廓。
-            SettingsSharedTransitionLayout(enabled = settingsSharedLayoutEnabled) {
             Box(modifier = Modifier.fillMaxSize().then(imagePreviewPageMotion.backdropModifier)) {
             // 账号弹层必须在同窗宿主内组合，才能取得玻璃容器和菜单锚点的 presenter。
             if (sidebarAccountSwitcherVisible) {
@@ -3268,71 +3266,27 @@ fun AppNavigation(
             }
             val isRightSidebar = appNavigationSettings.sidebarPlacement ==
                 com.android.purebilibili.core.store.navigation.SidebarPlacement.Right
-            val renderSideBar: @Composable () -> Unit = {
-                // Remove the whole slot on video detail so an exit animation cannot reserve width.
-                if (windowSizeClass.shouldUseSideNavigation && sideBarMountGate) {
-                    AnimatedVisibility(
-                        visible = useSideNavigation,
-                        enter = slideInHorizontally(
-                            animationSpec = softLandingSpring(),
-                            initialOffsetX = { if (isRightSidebar) it else -it }
-                        ) + fadeIn(animationSpec = emphasizedEnterTween(navMotionSpec.slowFadeDurationMillis)),
-                        exit = slideOutHorizontally(
-                            animationSpec = emphasizedExitTween(navMotionSpec.fastFadeDurationMillis),
-                            targetOffsetX = { if (isRightSidebar) it else -it }
-                        ) + fadeOut(animationSpec = emphasizedExitTween(navMotionSpec.fastFadeDurationMillis))
-                    ) {
-                        CompositionLocalProvider(
-                            LocalGlobalWallpaperBackdropVisible provides
-                                (globalWallpaperEnabled && exposeGlobalHomeWallpaperChrome),
-                        ) {
-                        FrostedSideBar(
-                            currentItem = currentBottomNavItem,
-                            onItemClick = handleNavItemClick,
-                            firstItemModifier = Modifier,
-                            onHomeDoubleTap = {
-                                homeScrollChannel.trySend(
-                                    com.android.purebilibili.feature.home.HomeScrollRequest.SCROLL_TO_TOP_AND_REFRESH
-                                )
-                            },
-                            onDynamicDoubleTap = {
-                                dynamicScrollChannel.trySend(
-                                    DynamicScrollRequest.SCROLL_TO_TOP_AND_REFRESH
-                                )
-                            },
-                            hazeState = if (isBottomBarBlurEnabled) mainHazeState else null,
-                            visibleItems = visibleBottomBarItems,
-                            itemColorIndices = bottomBarItemColors,
-                            itemLabels = bottomBarItemLabels,
-                            uiSkinDecoration = bottomBarUiSkinDecoration,
-                            sidebarExpanded = appNavigationSettings.sidebarExpanded,
-                            isRightSidebar = isRightSidebar,
-                            onSidebarExpandedChange = { expanded ->
-                                coroutineScope.launch {
-                                    SettingsManager.setSidebarExpanded(context, expanded)
-                                }
-                            },
-                            onToggleSidebar = {
-                                // [Tablet] Toggle sidebar mode
-                                coroutineScope.launch {
-                                    SettingsManager.setTabletUseSidebar(context, false)
-                                }
-                            },
-                            onAccountSwitchClick = if (
-                                appNavigationSettings.sidebarAccountSwitcherEnabled
-                            ) {
-                                { sidebarAccountSwitcherVisible = true }
-                            } else {
-                                null
-                            },
-                        )
-                        }
-                    }
-                }
-            }
             Row(modifier = Modifier.fillMaxSize()) {
                 if (!isRightSidebar) {
-                    renderSideBar()
+                    AppNavigationSideBarSlot(
+                        context = context,
+                        coroutineScope = coroutineScope,
+                        visible = windowSizeClass.shouldUseSideNavigation && sideBarMountGate,
+                        useSideNavigation = useSideNavigation,
+                        isRightSidebar = false,
+                        navMotionSpec = navMotionSpec,
+                        exposeWallpaper = globalWallpaperEnabled && exposeGlobalHomeWallpaperChrome,
+                        currentItem = currentBottomNavItem,
+                        onItemClick = handleNavItemClick,
+                        scrollChannels = scrollChannels,
+                        hazeState = if (isBottomBarBlurEnabled) mainHazeState else null,
+                        visibleItems = visibleBottomBarItems,
+                        appNavigationSettings = appNavigationSettings,
+                        uiSkinDecoration = bottomBarUiSkinDecoration,
+                        onAccountSwitchClick = if (appNavigationSettings.sidebarAccountSwitcherEnabled) {
+                            { sidebarAccountSwitcherVisible = true }
+                        } else null,
+                    )
                 }
                 // 这里原本挂着 animateContentSize()。它在全屏根节点上做两件坏事：
                 // 强制该节点每次都 measure 两遍（一次拿目标尺寸、一次按动画插值），
@@ -6243,218 +6197,107 @@ fun AppNavigation(
                 )
             } // End of Content Box
             if (isRightSidebar) {
-                renderSideBar()
+                AppNavigationSideBarSlot(
+                    context = context,
+                    coroutineScope = coroutineScope,
+                    visible = windowSizeClass.shouldUseSideNavigation && sideBarMountGate,
+                    useSideNavigation = useSideNavigation,
+                    isRightSidebar = true,
+                    navMotionSpec = navMotionSpec,
+                    exposeWallpaper = globalWallpaperEnabled && exposeGlobalHomeWallpaperChrome,
+                    currentItem = currentBottomNavItem,
+                    onItemClick = handleNavItemClick,
+                    scrollChannels = scrollChannels,
+                    hazeState = if (isBottomBarBlurEnabled) mainHazeState else null,
+                    visibleItems = visibleBottomBarItems,
+                    appNavigationSettings = appNavigationSettings,
+                    uiSkinDecoration = bottomBarUiSkinDecoration,
+                    onAccountSwitchClick = if (appNavigationSettings.sidebarAccountSwitcherEnabled) {
+                        { sidebarAccountSwitcherVisible = true }
+                    } else null,
+                )
             }
             } // End of navigation content row
 
-            // 发布“听视频小横条是否悬浮在内容上方”，供首页/动态等悬浮元素避让
-            androidx.compose.runtime.SideEffect {
-                com.android.purebilibili.feature.audio.player.AudioNowPlayingSession
-                    .publishBarOverlayVisible(
-                        showAudioNowPlayingInDock || showAudioNowPlayingIndependent
-                    )
-            }
-
-            // 主宿主承载多个底栏页，转场来源应使用实际显示横条的页面。
-            val nowPlayingSourceRoute = activeBottomTabRoute ?: ScreenRoutes.Home.route
-            val capsuleOwnsNowPlayingPixels =
-                navigation3ReturnSession.transitionSession?.sourceChromeSnapshot?.isNowPlayingBar == true &&
-                    videoCardChromeExposure in setOf(
-                        VideoCardTransitionExposure.Opening,
-                        VideoCardTransitionExposure.BackPreview,
-                        VideoCardTransitionExposure.Returning,
-                        VideoCardTransitionExposure.Restoring,
-                    )
-            val audioNowPlayingHandoff = when {
-                nowPlayingLanding != null && nowPlayingVideoHandoff != null &&
-                    nowPlayingLanding.bvid == audioNowPlayingItem?.bvid &&
-                    nowPlayingLanding.cid == audioNowPlayingItem?.cid -> NowPlayingBarHandoffState.Landing(
-                        targetBvid = nowPlayingLanding.bvid,
-                        revealProvider = nowPlayingVideoHandoff::nowPlayingBarReveal,
-                    )
-                !sharedNowPlayingTransitionVisible && (
-                    capsuleOwnsNowPlayingPixels ||
-                        (navigation3ReturnSession.isReturningFromDetail && driveBottomBarByProgress)
-                    ) -> NowPlayingBarHandoffState.Returning(
-                    targetBvid = navigation3ReturnSession.transitionSession?.bvid,
-                    isSourceOwner = capsuleOwnsNowPlayingPixels || videoCardSourceChromeVisible,
-                    morphDepthProvider = { videoCardTransitionClock.depthProgress() },
-                )
-                else -> NowPlayingBarHandoffState.Idle
-            }
-
-            val bottomBarAlignment = Modifier.align(Alignment.BottomCenter)
-            val sideDockSearchAnchor = remember(phoneDockPlacement) {
-                mutableStateOf<com.android.purebilibili.feature.home.components.SideDockSearchAnchor?>(null)
-            }
-            val bottomBarSearchAutocompleteEnabled = bottomBarSearchPanelEnabled && searchAutocompleteEnabled
-            val bottomBarSuggestionConfig = rememberAppNavigationBottomBarSuggestionConfig(
+            AppNavigationBottomChromeAndOverlays(
+                context = context,
+                coroutineScope = coroutineScope,
+                audioDockState = audioDockState,
+                scrollChannels = scrollChannels,
+                backdropAndMotion = backdropAndMotion,
+                mainHazeState = mainHazeState,
+                appNavigationSettings = appNavigationSettings,
+                effectiveHomeSettings = effectiveHomeSettings,
+                bottomBarHomeSettings = bottomBarHomeSettings,
+                appWindowAdaptiveInfo = appWindowAdaptiveInfo,
+                windowSizeClass = windowSizeClass,
+                navigation3ReturnSession = navigation3ReturnSession,
+                videoCardTransitionClock = videoCardTransitionClock,
+                videoCardChromeExposure = videoCardChromeExposure,
+                videoCardSourceChromeVisible = videoCardSourceChromeVisible,
+                activeBottomTabRoute = activeBottomTabRoute,
+                currentNavigation3Key = currentNavigation3Key,
                 currentBottomNavItem = currentBottomNavItem,
-                bottomBarSearchEnabled = effectiveHomeSettings.isBottomBarSearchEnabled,
-                listScopedSearchEnabled = effectiveHomeSettings.listScopedSearchEnabled,
-                bottomBarSearchAutocompleteEnabled = bottomBarSearchAutocompleteEnabled,
+                mainBottomPagerState = mainBottomPagerState,
+                bottomPagerDraggingProvider = bottomPagerDraggingProvider,
                 dynamicViewModel = dynamicViewModel,
-                dynamicUserSelectionChannel = dynamicUserSelectionChannel,
-                submitBottomBarSearchKeyword = submitBottomBarSearchKeyword,
-                onNavigateToSystemCardWindowOrPush = { navigateToSystemCardWindowOrPush(it) },
-                onPushTarget = { pushNavigation3Target(it) },
-            )
-            // 独立小横条可停留在任意二级页，owner 绑定触发时的实际宿主页并在转场期间锁定，
-            // 避免硬编码 MainHost 导致非首页二级页过不了共享容器边界校验而丢失动画。
-            val nowPlayingContainerOwner = activeSharedNowPlayingOrigin?.owner
-                ?: if (bottomBarCanMount) BiliPaiNavKey.MainHost else (currentNavigation3Key ?: BiliPaiNavKey.MainHost)
-            CompositionLocalProvider(
-                LocalGlobalWallpaperBackdropVisible provides
-                    (globalWallpaperEnabled && exposeGlobalHomeWallpaperChrome),
-                LocalNavigationSharedContainerSources provides navigationSharedSources,
-                LocalSettingsContainerOwner provides nowPlayingContainerOwner,
-                com.android.purebilibili.feature.home.components.LocalSideDockSearchAnchor provides
-                    sideDockSearchAnchor.takeIf { centerAudioBelowSideDock && hasActiveAudioPlayback },
-                LocalBottomBarSuggestionConfig provides bottomBarSuggestionConfig,
-            ) {
-            if (bottomBarCanMount) {
-                AppNavigationBottomBarDock(
-                    context = context,
-                    coroutineScope = coroutineScope,
-                    bottomBarAlignment = bottomBarAlignment,
-                    companionFeedWidth = companionFeedWidth,
-                    companionSessionVisible = companionSessionVisible,
-                    companionContentWidth = companionContentWidth,
-                    companionPaneState = companionPaneState,
-                    driveBottomBarByProgress = driveBottomBarByProgress,
-                    sharedNowPlayingTransitionVisible = sharedNowPlayingTransitionVisible,
-                    depthProgressProvider = { videoCardTransitionClock.depthProgress() },
-                    bottomBarVisibilityState = bottomBarVisibilityState,
-                    isReturningFromDetail = navigation3ReturnSession.isReturningFromDetail,
-                    navMotionSpec = navMotionSpec,
-                    finalBottomBarVisible = finalBottomBarVisible,
-                    showAudioNowPlayingInDock = dockHostsAudioBar && showAudioNowPlayingInDock,
-                    hasIndependentSideDockPlayback = centerAudioBelowSideDock && hasActiveAudioPlayback,
-                    audioNowPlayingItem = audioNowPlayingItem,
-                    audioNowPlayingCover = audioNowPlayingCover,
-                    miniPlayerManager = miniPlayerManager,
-                    pauseNowPlayingArtworkRotation = pauseNowPlayingArtworkRotation,
-                    showDeleteButton = audioNowPlayingBarDeleteButton.value,
-                    nowPlayingSourceRoute = nowPlayingSourceRoute,
-                    audioNowPlayingHandoff = audioNowPlayingHandoff,
-                    audioNowPlayingBarOpensAudioMode = audioNowPlayingBarOpensAudioMode,
-                    nowPlayingGlassEnabled = effectiveHomeSettings.nowPlayingGlassEnabled,
-                    isBottomBarBlurEnabled = isBottomBarBlurEnabled,
-                    mainHazeState = dockHazeState,
-                    bottomBarBackdrop = bottomBarBackdrop,
-                    liquidGlassRenderConfig = liquidGlassRenderConfig,
-                    isBottomBarFloating = isBottomBarFloating,
-                    phoneDockPlacement = phoneDockPlacement,
-                    isBookPosture = appWindowAdaptiveInfo.posture == com.android.purebilibili.core.util.AppFoldPosture.Book,
-                    currentBottomNavItem = currentBottomNavItem,
-                    onNavItemClick = handleNavItemClick,
-                    homeScrollChannel = homeScrollChannel,
-                    dynamicScrollChannel = dynamicScrollChannel,
-                    onSearchClick = { requestSearchFromBottomBar() },
-                    onSearchKeywordSubmit = submitBottomBarSearchKeyword,
-                    bottomBarSearchSuggestionEnabled = bottomBarSearchAutocompleteEnabled,
-                    bottomBarSearchLaunchKey = bottomBarSearchLaunchKey,
-                    bottomBarLabelMode = bottomBarLabelMode,
-                    visibleBottomBarItems = visibleBottomBarItems,
-                    bottomBarItemColors = bottomBarItemColors,
-                    bottomBarItemLabels = bottomBarItemLabels,
-                    dynamicUnreadDisplay = dynamicUnreadDisplay,
-                    bottomBarHomeSettings = bottomBarHomeSettings,
-                    isPagerTransitionRunning = resolveBottomPagerRenderBudget(
-                        isNavigating = mainBottomPagerState.isNavigating,
-                    ).isTransitionRunning,
-                    isFeedScrollInProgress = homeFeedScrollInProgressState.value,
-                    collapseLinkedPlaybackDock = collapseLinkedPlaybackDock,
-                    mainBottomPagerState = mainBottomPagerState,
-                    bottomPagerDraggingProvider = bottomPagerDraggingProvider,
-                    bottomBarUiSkinDecoration = bottomBarUiSkinDecoration,
-                    linkedDockPhase = linkedDockPhase,
-                    onLinkedDockPhaseChange = { linkedDockPhase = it },
-                    isTopLevelDestination = currentNavigation3Key == BiliPaiNavKey.MainHost,
-                    isBottomBarSearchSelected = isBottomBarSearchSelected,
-                    canToggleSidebar = windowSizeClass.shouldUseSideNavigation,
-                    onNavigateToSystemCardWindowOrPush = { key, useRecorded ->
-                        navigateToSystemCardWindowOrPush(key, useRecordedCardSource = useRecorded)
-                    },
-                    onNavigateToVideoRoute = { route, sourceRoute, useRecorded ->
-                        navigateToVideoRouteInNavigation3(
-                            route = route,
-                            sourceRoute = sourceRoute,
-                            useRecordedCardSource = useRecorded,
-                        )
-                    },
-                    onPushTarget = { pushNavigation3Target(it) },
-                )
-            }
-            if (!dockHostsAudioBar && audioNowPlayingItem != null && audioNowPlayingCover != null) {
-                AppNavigationIndependentAudioNowPlayingHost(
-                    context = context,
-                    bottomBarAlignment = bottomBarAlignment,
-                    audioNowPlayingItem = audioNowPlayingItem,
-                    audioNowPlayingCover = audioNowPlayingCover,
-                    miniPlayerManager = miniPlayerManager,
-                    currentNavigation3Key = currentNavigation3Key,
-                    inboxConversationVisible = inboxConversationVisible,
-                    showAudioNowPlayingIndependent = showAudioNowPlayingIndependent,
-                    driveBottomBarByProgress = driveBottomBarByProgress,
-                    isReturningSameAudioVideo = isReturningSameAudioVideo,
-                    navigationContentWidthPx = navigationContentWidthPx,
-                    isSidebarAtEnd = isRightSidebar,
-                    isTabletLayout = isTabletLayout,
-                    sideDockPlacement = verticalDockSpace?.placement.takeIf { centerAudioBelowSideDock },
-                    compactSideDockPlayback = centerAudioBelowSideDock &&
-                        bottomBarHomeSettings.linkedDockMergeOnScrollEnabled &&
-                        linkedDockPhase == LinkedDockPhase.Playback,
-                    onExpandSideDockPlayback = { linkedDockPhase = LinkedDockPhase.Expanded },
-                    nowPlayingGlassEnabled = effectiveHomeSettings.nowPlayingGlassEnabled,
-                    bottomBarBackdrop = bottomBarBackdrop,
-                    floatingBackdropDemand = floatingBackdropDemand,
-                    pauseNowPlayingArtworkRotation = pauseNowPlayingArtworkRotation,
-                    showDeleteButton = audioNowPlayingBarDeleteButton.value,
-                    nowPlayingSourceRoute = nowPlayingSourceRoute,
-                    audioNowPlayingHandoff = audioNowPlayingHandoff,
-                    audioNowPlayingBarOpensAudioMode = audioNowPlayingBarOpensAudioMode,
-                    isBottomBarBlurEnabled = isBottomBarBlurEnabled,
-                    mainHazeState = dockHazeState,
-                    liquidGlassRenderConfig = liquidGlassRenderConfig,
-                    onNavigateToSystemCardWindowOrPush = { key, useRecorded ->
-                        navigateToSystemCardWindowOrPush(key, useRecordedCardSource = useRecorded)
-                    },
-                    onNavigateToVideoRoute = { route, sourceRoute, useRecorded ->
-                        navigateToVideoRouteInNavigation3(
-                            route = route,
-                            sourceRoute = sourceRoute,
-                            useRecordedCardSource = useRecorded,
-                        )
-                    },
-                    onPushTarget = { pushNavigation3Target(it) },
-                )
-            }
-            }
-
-            AppNavigationGlobalOverlayHosts(
-                shouldInterceptTabBack = shouldInterceptTabBack,
-                performSystemBackAction = performSystemBackAction,
-                hasVisibleAudioNowPlayingBar = audioNowPlayingItem != null &&
-                    audioNowPlayingCover != null &&
-                    ((dockHostsAudioBar && showAudioNowPlayingInDock) ||
-                        (!dockHostsAudioBar && showAudioNowPlayingIndependent)),
-                bottomBarContentPadding = bottomBarContentPadding,
-                appBulletinController = appBulletinController,
-                bottomBarBackdrop = bottomBarBackdrop,
-                bulletinBlurAllowed = bulletinBlurAllowed,
-                floatingBackdropDemand = floatingBackdropDemand,
+                dynamicUnreadDisplay = dynamicUnreadDisplay,
+                miniPlayerManager = miniPlayerManager,
+                navigationSharedSources = navigationSharedSources,
+                companionPaneState = companionPaneState,
+                companionFeedWidth = companionFeedWidth,
                 companionSessionVisible = companionSessionVisible,
                 companionImmersivePlayback = companionImmersivePlayback,
+                companionContentWidth = companionContentWidth,
+                navMotionSpec = navMotionSpec,
+                driveBottomBarByProgress = driveBottomBarByProgress,
+                showAudioNowPlayingInDock = showAudioNowPlayingInDock,
+                showAudioNowPlayingIndependent = showAudioNowPlayingIndependent,
+                pauseNowPlayingArtworkRotation = pauseNowPlayingArtworkRotation,
+                isReturningSameAudioVideo = isReturningSameAudioVideo,
+                isBottomBarBlurEnabled = isBottomBarBlurEnabled,
+                isBottomBarFloating = isBottomBarFloating,
+                phoneDockPlacement = phoneDockPlacement,
+                verticalDockSpace = verticalDockSpace,
+                isRightSidebar = isRightSidebar,
+                isTabletLayout = isTabletLayout,
+                navigationContentWidthPx = navigationContentWidthPx,
+                inboxConversationVisible = inboxConversationVisible,
+                globalWallpaperEnabled = globalWallpaperEnabled,
+                exposeGlobalHomeWallpaperChrome = exposeGlobalHomeWallpaperChrome,
+                liquidGlassRenderConfig = liquidGlassRenderConfig,
+                floatingBackdropDemand = floatingBackdropDemand,
+                bottomBarSearchPanelEnabled = bottomBarSearchPanelEnabled,
+                searchAutocompleteEnabled = searchAutocompleteEnabled,
+                bottomBarSearchLaunchKey = bottomBarSearchLaunchKey,
+                bottomBarLabelMode = bottomBarLabelMode,
+                visibleBottomBarItems = visibleBottomBarItems,
+                bottomBarUiSkinDecoration = bottomBarUiSkinDecoration,
+                homeFeedScrollInProgressState = homeFeedScrollInProgressState,
+                isBottomBarSearchSelected = isBottomBarSearchSelected,
+                shouldInterceptTabBack = shouldInterceptTabBack,
+                performSystemBackAction = performSystemBackAction,
+                appBulletinController = appBulletinController,
                 imagePreviewPageMotion = imagePreviewPageMotion,
-                appWindowAdaptiveInfo = appWindowAdaptiveInfo,
                 canShowProcessMemoryOverlay = hostWindowFocused && hostWindowResumed && !isInPipMode &&
                     !entryDialogsBlocked && currentNavigation3Key != BiliPaiNavKey.ProcessMemory,
+                onNavItemClick = handleNavItemClick,
+                onSearchClick = { requestSearchFromBottomBar() },
+                onSearchKeywordSubmit = submitBottomBarSearchKeyword,
+                onNavigateToSystemCardWindowOrPush = { key, useRecorded ->
+                    navigateToSystemCardWindowOrPush(key, useRecordedCardSource = useRecorded)
+                },
+                onNavigateToVideoRoute = { route, sourceRoute, useRecorded ->
+                    navigateToVideoRouteInNavigation3(
+                        route = route,
+                        sourceRoute = sourceRoute,
+                        useRecordedCardSource = useRecorded,
+                    )
+                },
+                onPushTarget = { pushNavigation3Target(it) },
                 onOpenProcessMemoryDetails = { pushNavigation3Key(BiliPaiNavKey.ProcessMemory) },
             )
-            com.android.purebilibili.feature.video.ui.components.SleepTimerFinishedDialogHost(miniPlayerManager = miniPlayerManager)
         } // End of Main Box
-        }
             } // Same-window glass menus
         } // End of CompositionLocalProvider
     }
@@ -8045,4 +7888,345 @@ private fun rememberLiveRoomExit(
         }
         exit
     }
+}
+
+@Composable
+private fun AppNavigationSideBarSlot(
+    context: Context,
+    coroutineScope: kotlinx.coroutines.CoroutineScope,
+    visible: Boolean,
+    useSideNavigation: Boolean,
+    isRightSidebar: Boolean,
+    navMotionSpec: AppNavigationMotionSpec,
+    exposeWallpaper: Boolean,
+    currentItem: BottomNavItem,
+    onItemClick: (BottomNavItem) -> Unit,
+    scrollChannels: AppNavigationScrollChannels,
+    hazeState: dev.chrisbanes.haze.HazeState?,
+    visibleItems: List<BottomNavItem>,
+    appNavigationSettings: com.android.purebilibili.core.store.AppNavigationSettings,
+    uiSkinDecoration: com.android.purebilibili.feature.home.components.BottomBarUiSkinDecoration?,
+    onAccountSwitchClick: (() -> Unit)?,
+) {
+    if (!visible) return
+    AnimatedVisibility(
+        visible = useSideNavigation,
+        enter = slideInHorizontally(
+            animationSpec = softLandingSpring(),
+            initialOffsetX = { if (isRightSidebar) it else -it },
+        ) + fadeIn(animationSpec = emphasizedEnterTween(navMotionSpec.slowFadeDurationMillis)),
+        exit = slideOutHorizontally(
+            animationSpec = emphasizedExitTween(navMotionSpec.fastFadeDurationMillis),
+            targetOffsetX = { if (isRightSidebar) it else -it },
+        ) + fadeOut(animationSpec = emphasizedExitTween(navMotionSpec.fastFadeDurationMillis)),
+    ) {
+        CompositionLocalProvider(
+            LocalGlobalWallpaperBackdropVisible provides exposeWallpaper,
+        ) {
+            FrostedSideBar(
+                currentItem = currentItem,
+                onItemClick = onItemClick,
+                firstItemModifier = Modifier,
+                onHomeDoubleTap = {
+                    scrollChannels.homeScrollChannel.trySend(
+                        com.android.purebilibili.feature.home.HomeScrollRequest.SCROLL_TO_TOP_AND_REFRESH
+                    )
+                },
+                onDynamicDoubleTap = {
+                    scrollChannels.dynamicScrollChannel.trySend(
+                        DynamicScrollRequest.SCROLL_TO_TOP_AND_REFRESH
+                    )
+                },
+                hazeState = hazeState,
+                visibleItems = visibleItems,
+                itemColorIndices = appNavigationSettings.bottomBarItemColors,
+                itemLabels = appNavigationSettings.bottomBarItemLabels,
+                uiSkinDecoration = uiSkinDecoration,
+                sidebarExpanded = appNavigationSettings.sidebarExpanded,
+                isRightSidebar = isRightSidebar,
+                onSidebarExpandedChange = { expanded ->
+                    coroutineScope.launch {
+                        SettingsManager.setSidebarExpanded(context, expanded)
+                    }
+                },
+                onToggleSidebar = {
+                    coroutineScope.launch {
+                        SettingsManager.setTabletUseSidebar(context, false)
+                    }
+                },
+                onAccountSwitchClick = onAccountSwitchClick,
+            )
+        }
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.AppNavigationBottomChromeAndOverlays(
+    context: Context,
+    coroutineScope: kotlinx.coroutines.CoroutineScope,
+    audioDockState: AppNavigationAudioAndDockState,
+    scrollChannels: AppNavigationScrollChannels,
+    backdropAndMotion: AppNavigationBottomBarBackdropState,
+    mainHazeState: dev.chrisbanes.haze.HazeState?,
+    appNavigationSettings: com.android.purebilibili.core.store.AppNavigationSettings,
+    effectiveHomeSettings: com.android.purebilibili.core.store.HomeSettings,
+    bottomBarHomeSettings: com.android.purebilibili.core.store.HomeSettings,
+    appWindowAdaptiveInfo: com.android.purebilibili.core.util.AppWindowAdaptiveInfo,
+    windowSizeClass: com.android.purebilibili.core.util.WindowSizeClass,
+    navigation3ReturnSession: com.android.purebilibili.navigation3.BiliPaiReturnSessionState,
+    videoCardTransitionClock: com.android.purebilibili.core.ui.transition.VideoCardTransitionClock,
+    videoCardChromeExposure: com.android.purebilibili.core.ui.transition.VideoCardTransitionExposure,
+    videoCardSourceChromeVisible: Boolean,
+    activeBottomTabRoute: String?,
+    currentNavigation3Key: BiliPaiNavKey?,
+    currentBottomNavItem: BottomNavItem,
+    mainBottomPagerState: MainBottomPagerState,
+    bottomPagerDraggingProvider: () -> Boolean,
+    dynamicViewModel: DynamicViewModel,
+    dynamicUnreadDisplay: State<Int>,
+    miniPlayerManager: MiniPlayerManager?,
+    navigationSharedSources: SettingsSharedContainerSources,
+    companionPaneState: CompanionPaneState,
+    companionFeedWidth: androidx.compose.ui.unit.Dp?,
+    companionSessionVisible: Boolean,
+    companionImmersivePlayback: Boolean,
+    companionContentWidth: androidx.compose.ui.unit.Dp,
+    navMotionSpec: AppNavigationMotionSpec,
+    driveBottomBarByProgress: Boolean,
+    showAudioNowPlayingInDock: Boolean,
+    showAudioNowPlayingIndependent: Boolean,
+    pauseNowPlayingArtworkRotation: Boolean,
+    isReturningSameAudioVideo: Boolean,
+    isBottomBarBlurEnabled: Boolean,
+    isBottomBarFloating: Boolean,
+    phoneDockPlacement: com.android.purebilibili.core.store.navigation.PhoneDockPlacement,
+    verticalDockSpace: com.android.purebilibili.feature.home.components.VerticalPhoneDockSpace?,
+    isRightSidebar: Boolean,
+    isTabletLayout: Boolean,
+    navigationContentWidthPx: Int,
+    inboxConversationVisible: Boolean,
+    globalWallpaperEnabled: Boolean,
+    exposeGlobalHomeWallpaperChrome: Boolean,
+    liquidGlassRenderConfig: com.android.purebilibili.feature.home.components.LiquidGlassRenderConfig,
+    floatingBackdropDemand: com.android.purebilibili.core.ui.blur.FloatingChromeBackdropDemand,
+    bottomBarSearchPanelEnabled: Boolean,
+    searchAutocompleteEnabled: Boolean,
+    bottomBarSearchLaunchKey: Int,
+    bottomBarLabelMode: Int,
+    visibleBottomBarItems: List<BottomNavItem>,
+    bottomBarUiSkinDecoration: com.android.purebilibili.feature.home.components.BottomBarUiSkinDecoration?,
+    homeFeedScrollInProgressState: State<Boolean>,
+    isBottomBarSearchSelected: Boolean,
+    shouldInterceptTabBack: Boolean,
+    performSystemBackAction: () -> Unit,
+    appBulletinController: com.android.purebilibili.core.ui.components.AppBulletinController,
+    imagePreviewPageMotion: com.android.purebilibili.feature.dynamic.components.ImagePreviewPageMotion,
+    canShowProcessMemoryOverlay: Boolean,
+    onNavItemClick: (BottomNavItem) -> Unit,
+    onSearchClick: () -> Unit,
+    onSearchKeywordSubmit: (String) -> Unit,
+    onNavigateToSystemCardWindowOrPush: (BiliPaiNavKey, Boolean) -> Unit,
+    onNavigateToVideoRoute: (String, String?, Boolean) -> Unit,
+    onPushTarget: (BiliPaiNavKey) -> Unit,
+    onOpenProcessMemoryDetails: () -> Unit,
+) {
+    val audioNowPlayingItem = audioDockState.audioNowPlayingItem
+    val audioNowPlayingCover = audioDockState.audioNowPlayingCover
+    val nowPlayingLanding = audioDockState.nowPlayingLanding
+    val nowPlayingVideoHandoff = audioDockState.nowPlayingVideoHandoff
+    val dockHostsAudioBar = audioDockState.dockHostsAudioBar
+    val centerAudioBelowSideDock = audioDockState.centerAudioBelowSideDock
+    val hasActiveAudioPlayback = audioDockState.hasActiveAudioPlayback
+    val bottomBarCanMount = audioDockState.bottomBarCanMount
+    val sharedNowPlayingTransitionVisible = audioDockState.sharedNowPlayingTransitionVisible
+    var linkedDockPhase by audioDockState.linkedDockPhaseState
+    val bottomBarBackdrop = backdropAndMotion.dockBackdrop
+    val dockHazeState = backdropAndMotion.sharedHomeHaze ?: mainHazeState
+
+    // 发布“听视频小横条是否悬浮在内容上方”，供首页/动态等悬浮元素避让
+    androidx.compose.runtime.SideEffect {
+        com.android.purebilibili.feature.audio.player.AudioNowPlayingSession
+            .publishBarOverlayVisible(
+                showAudioNowPlayingInDock || showAudioNowPlayingIndependent
+            )
+    }
+
+    val nowPlayingSourceRoute = activeBottomTabRoute ?: ScreenRoutes.Home.route
+    val capsuleOwnsNowPlayingPixels =
+        navigation3ReturnSession.transitionSession?.sourceChromeSnapshot?.isNowPlayingBar == true &&
+            videoCardChromeExposure in setOf(
+                VideoCardTransitionExposure.Opening,
+                VideoCardTransitionExposure.BackPreview,
+                VideoCardTransitionExposure.Returning,
+                VideoCardTransitionExposure.Restoring,
+            )
+    val audioNowPlayingHandoff = when {
+        nowPlayingLanding != null && nowPlayingVideoHandoff != null &&
+            nowPlayingLanding.bvid == audioNowPlayingItem?.bvid &&
+            nowPlayingLanding.cid == audioNowPlayingItem?.cid -> NowPlayingBarHandoffState.Landing(
+                targetBvid = nowPlayingLanding.bvid,
+                revealProvider = nowPlayingVideoHandoff::nowPlayingBarReveal,
+            )
+        !sharedNowPlayingTransitionVisible && (
+            capsuleOwnsNowPlayingPixels ||
+                (navigation3ReturnSession.isReturningFromDetail && driveBottomBarByProgress)
+            ) -> NowPlayingBarHandoffState.Returning(
+            targetBvid = navigation3ReturnSession.transitionSession?.bvid,
+            isSourceOwner = capsuleOwnsNowPlayingPixels || videoCardSourceChromeVisible,
+            morphDepthProvider = { videoCardTransitionClock.depthProgress() },
+        )
+        else -> NowPlayingBarHandoffState.Idle
+    }
+
+    val bottomBarAlignment = Modifier.align(Alignment.BottomCenter)
+    val sideDockSearchAnchor = remember(phoneDockPlacement) {
+        mutableStateOf<com.android.purebilibili.feature.home.components.SideDockSearchAnchor?>(null)
+    }
+    val bottomBarSearchAutocompleteEnabled = bottomBarSearchPanelEnabled && searchAutocompleteEnabled
+    val bottomBarSuggestionConfig = rememberAppNavigationBottomBarSuggestionConfig(
+        currentBottomNavItem = currentBottomNavItem,
+        bottomBarSearchEnabled = effectiveHomeSettings.isBottomBarSearchEnabled,
+        listScopedSearchEnabled = effectiveHomeSettings.listScopedSearchEnabled,
+        bottomBarSearchAutocompleteEnabled = bottomBarSearchAutocompleteEnabled,
+        dynamicViewModel = dynamicViewModel,
+        dynamicUserSelectionChannel = scrollChannels.dynamicUserSelectionChannel,
+        submitBottomBarSearchKeyword = onSearchKeywordSubmit,
+        onNavigateToSystemCardWindowOrPush = { onNavigateToSystemCardWindowOrPush(it, true) },
+        onPushTarget = onPushTarget,
+    )
+    val nowPlayingContainerOwner = audioDockState.activeSharedNowPlayingOrigin?.owner
+        ?: if (bottomBarCanMount) BiliPaiNavKey.MainHost else (currentNavigation3Key ?: BiliPaiNavKey.MainHost)
+    CompositionLocalProvider(
+        LocalGlobalWallpaperBackdropVisible provides
+            (globalWallpaperEnabled && exposeGlobalHomeWallpaperChrome),
+        LocalNavigationSharedContainerSources provides navigationSharedSources,
+        LocalSettingsContainerOwner provides nowPlayingContainerOwner,
+        com.android.purebilibili.feature.home.components.LocalSideDockSearchAnchor provides
+            sideDockSearchAnchor.takeIf { centerAudioBelowSideDock && hasActiveAudioPlayback },
+        LocalBottomBarSuggestionConfig provides bottomBarSuggestionConfig,
+    ) {
+        if (bottomBarCanMount) {
+            AppNavigationBottomBarDock(
+                context = context,
+                coroutineScope = coroutineScope,
+                bottomBarAlignment = bottomBarAlignment,
+                companionFeedWidth = companionFeedWidth,
+                companionSessionVisible = companionSessionVisible,
+                companionContentWidth = companionContentWidth,
+                companionPaneState = companionPaneState,
+                driveBottomBarByProgress = driveBottomBarByProgress,
+                sharedNowPlayingTransitionVisible = sharedNowPlayingTransitionVisible,
+                depthProgressProvider = { videoCardTransitionClock.depthProgress() },
+                bottomBarVisibilityState = audioDockState.bottomBarVisibilityState,
+                isReturningFromDetail = navigation3ReturnSession.isReturningFromDetail,
+                navMotionSpec = navMotionSpec,
+                finalBottomBarVisible = audioDockState.finalBottomBarVisible,
+                showAudioNowPlayingInDock = dockHostsAudioBar && showAudioNowPlayingInDock,
+                hasIndependentSideDockPlayback = centerAudioBelowSideDock && hasActiveAudioPlayback,
+                audioNowPlayingItem = audioNowPlayingItem,
+                audioNowPlayingCover = audioNowPlayingCover,
+                miniPlayerManager = miniPlayerManager,
+                pauseNowPlayingArtworkRotation = pauseNowPlayingArtworkRotation,
+                showDeleteButton = audioDockState.audioNowPlayingBarDeleteButton.value,
+                nowPlayingSourceRoute = nowPlayingSourceRoute,
+                audioNowPlayingHandoff = audioNowPlayingHandoff,
+                audioNowPlayingBarOpensAudioMode = audioDockState.audioNowPlayingBarOpensAudioMode,
+                nowPlayingGlassEnabled = effectiveHomeSettings.nowPlayingGlassEnabled,
+                isBottomBarBlurEnabled = isBottomBarBlurEnabled,
+                mainHazeState = dockHazeState,
+                bottomBarBackdrop = bottomBarBackdrop,
+                liquidGlassRenderConfig = liquidGlassRenderConfig,
+                isBottomBarFloating = isBottomBarFloating,
+                phoneDockPlacement = phoneDockPlacement,
+                isBookPosture = appWindowAdaptiveInfo.posture == com.android.purebilibili.core.util.AppFoldPosture.Book,
+                currentBottomNavItem = currentBottomNavItem,
+                onNavItemClick = onNavItemClick,
+                homeScrollChannel = scrollChannels.homeScrollChannel,
+                dynamicScrollChannel = scrollChannels.dynamicScrollChannel,
+                onSearchClick = onSearchClick,
+                onSearchKeywordSubmit = onSearchKeywordSubmit,
+                bottomBarSearchSuggestionEnabled = bottomBarSearchAutocompleteEnabled,
+                bottomBarSearchLaunchKey = bottomBarSearchLaunchKey,
+                bottomBarLabelMode = bottomBarLabelMode,
+                visibleBottomBarItems = visibleBottomBarItems,
+                bottomBarItemColors = appNavigationSettings.bottomBarItemColors,
+                bottomBarItemLabels = appNavigationSettings.bottomBarItemLabels,
+                dynamicUnreadDisplay = dynamicUnreadDisplay,
+                bottomBarHomeSettings = bottomBarHomeSettings,
+                isPagerTransitionRunning = resolveBottomPagerRenderBudget(
+                    isNavigating = mainBottomPagerState.isNavigating,
+                ).isTransitionRunning,
+                isFeedScrollInProgress = homeFeedScrollInProgressState.value,
+                collapseLinkedPlaybackDock = audioDockState.collapseLinkedPlaybackDock,
+                mainBottomPagerState = mainBottomPagerState,
+                bottomPagerDraggingProvider = bottomPagerDraggingProvider,
+                bottomBarUiSkinDecoration = bottomBarUiSkinDecoration,
+                linkedDockPhase = linkedDockPhase,
+                onLinkedDockPhaseChange = { linkedDockPhase = it },
+                isTopLevelDestination = currentNavigation3Key == BiliPaiNavKey.MainHost,
+                isBottomBarSearchSelected = isBottomBarSearchSelected,
+                canToggleSidebar = windowSizeClass.shouldUseSideNavigation,
+                onNavigateToSystemCardWindowOrPush = onNavigateToSystemCardWindowOrPush,
+                onNavigateToVideoRoute = onNavigateToVideoRoute,
+                onPushTarget = onPushTarget,
+            )
+        }
+        if (!dockHostsAudioBar && audioNowPlayingItem != null && audioNowPlayingCover != null) {
+            AppNavigationIndependentAudioNowPlayingHost(
+                context = context,
+                bottomBarAlignment = bottomBarAlignment,
+                audioNowPlayingItem = audioNowPlayingItem,
+                audioNowPlayingCover = audioNowPlayingCover,
+                miniPlayerManager = miniPlayerManager,
+                currentNavigation3Key = currentNavigation3Key,
+                inboxConversationVisible = inboxConversationVisible,
+                showAudioNowPlayingIndependent = showAudioNowPlayingIndependent,
+                driveBottomBarByProgress = driveBottomBarByProgress,
+                isReturningSameAudioVideo = isReturningSameAudioVideo,
+                navigationContentWidthPx = navigationContentWidthPx,
+                isSidebarAtEnd = isRightSidebar,
+                isTabletLayout = isTabletLayout,
+                sideDockPlacement = verticalDockSpace?.placement.takeIf { centerAudioBelowSideDock },
+                compactSideDockPlayback = centerAudioBelowSideDock &&
+                    bottomBarHomeSettings.linkedDockMergeOnScrollEnabled &&
+                    linkedDockPhase == LinkedDockPhase.Playback,
+                onExpandSideDockPlayback = { linkedDockPhase = LinkedDockPhase.Expanded },
+                nowPlayingGlassEnabled = effectiveHomeSettings.nowPlayingGlassEnabled,
+                bottomBarBackdrop = bottomBarBackdrop,
+                floatingBackdropDemand = floatingBackdropDemand,
+                pauseNowPlayingArtworkRotation = pauseNowPlayingArtworkRotation,
+                showDeleteButton = audioDockState.audioNowPlayingBarDeleteButton.value,
+                nowPlayingSourceRoute = nowPlayingSourceRoute,
+                audioNowPlayingHandoff = audioNowPlayingHandoff,
+                audioNowPlayingBarOpensAudioMode = audioDockState.audioNowPlayingBarOpensAudioMode,
+                isBottomBarBlurEnabled = isBottomBarBlurEnabled,
+                mainHazeState = dockHazeState,
+                liquidGlassRenderConfig = liquidGlassRenderConfig,
+                onNavigateToSystemCardWindowOrPush = onNavigateToSystemCardWindowOrPush,
+                onNavigateToVideoRoute = onNavigateToVideoRoute,
+                onPushTarget = onPushTarget,
+            )
+        }
+    }
+
+    AppNavigationGlobalOverlayHosts(
+        shouldInterceptTabBack = shouldInterceptTabBack,
+        performSystemBackAction = performSystemBackAction,
+        hasVisibleAudioNowPlayingBar = audioNowPlayingItem != null &&
+            audioNowPlayingCover != null &&
+            ((dockHostsAudioBar && showAudioNowPlayingInDock) ||
+                (!dockHostsAudioBar && showAudioNowPlayingIndependent)),
+        bottomBarContentPadding = audioDockState.bottomBarContentPadding,
+        appBulletinController = appBulletinController,
+        bottomBarBackdrop = bottomBarBackdrop,
+        bulletinBlurAllowed = backdropAndMotion.bulletinBlurAllowed,
+        floatingBackdropDemand = floatingBackdropDemand,
+        companionSessionVisible = companionSessionVisible,
+        companionImmersivePlayback = companionImmersivePlayback,
+        imagePreviewPageMotion = imagePreviewPageMotion,
+        appWindowAdaptiveInfo = appWindowAdaptiveInfo,
+        canShowProcessMemoryOverlay = canShowProcessMemoryOverlay,
+        onOpenProcessMemoryDetails = onOpenProcessMemoryDetails,
+    )
+    com.android.purebilibili.feature.video.ui.components.SleepTimerFinishedDialogHost(miniPlayerManager = miniPlayerManager)
 }
