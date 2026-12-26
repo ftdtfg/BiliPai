@@ -1503,7 +1503,7 @@ internal val updateHighlightCatalog: List<UpdateHighlight>
     release0145Highlights(686) + release0146Highlights(687) + release0147Highlights(688) +
         release0149Highlights(690) + release0150Highlights(692) + release0151Highlights(693) +
         release0152Highlights(694) + release0153Highlights(696) + release0154Highlights(697) +
-        release0155Highlights(699)
+        release0155Highlights(700)
 
 private fun supportAuthorHighlight(versionCode: Int): UpdateHighlight = UpdateHighlight(
     id = "support_author_polish_$versionCode",
